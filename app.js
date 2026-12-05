@@ -29,7 +29,7 @@ const FIREBASE_CONFIG = {
   measurementId: "G-SBLMCEGJJP"
 };
 
-const STORAGE_KEY = "jee_2027_mentor_v4";
+const STORAGE_KEY = "jee_2027_mentor_v6";
 const VALID_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-3.6-flash",
@@ -42,18 +42,14 @@ const VALID_MODELS = [
 const state = {
   activeTab: "coach",
   activePage: 0,
-  tool: "pen",
-  color: "#18181b",
-  stylusOnly: true,
   model: "gemini-3.5-flash-lite",
   geminiKey: "",
   user: null,
-  strokesByPage: [[], [], []],
   chapterOverrides: {},
   messages: [
     {
       role: "assistant",
-      text: "I have your **Batch A Gandhinagar test calendar** and **3-page Syllabus & PYQ Tracker** loaded.\n\nTell me whether today is a **Free Day**, an **Exam Day (2–5 PM)**, or a **Doubt Class Day (4–8 PM)**—or tell me what is breaking your focus—and I will build your exact **2:2:3 ratio** schedule (Notes : Paper Analysis : PYQs) with an instant **A4 Landscape PDF**."
+      text: "I have your **Batch A Gandhinagar test calendar** and **3-page Syllabus & PYQ Form** loaded.\n\nTell me whether today is a **Free Day**, an **Exam Day (2–5 PM)**, or a **Doubt Class Day (4–8 PM)**—or tell me what is breaking your focus—and I will build your exact **2:2:3 ratio** schedule (Notes : Paper Analysis : PYQs) with an instant **A4 Landscape PDF**."
     }
   ]
 };
@@ -65,8 +61,6 @@ function loadLocalState() {
     const parsed = JSON.parse(raw);
     if (VALID_MODELS.includes(parsed.model)) state.model = parsed.model;
     if (typeof parsed.geminiKey === "string") state.geminiKey = parsed.geminiKey;
-    if (typeof parsed.stylusOnly === "boolean") state.stylusOnly = parsed.stylusOnly;
-    if (Array.isArray(parsed.strokesByPage)) state.strokesByPage = parsed.strokesByPage;
     if (parsed.chapterOverrides && typeof parsed.chapterOverrides === "object") {
       state.chapterOverrides = parsed.chapterOverrides;
     }
@@ -84,8 +78,6 @@ async function persistState() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       model: state.model,
       geminiKey: state.geminiKey,
-      stylusOnly: state.stylusOnly,
-      strokesByPage: state.strokesByPage,
       chapterOverrides: state.chapterOverrides,
       messages: state.messages.slice(-40)
     }));
@@ -95,7 +87,6 @@ async function persistState() {
     try {
       await setDoc(doc(db, "users", state.user.uid, "jee_mentor_state", "main"), {
         model: state.model,
-        strokesByPage: JSON.stringify(state.strokesByPage),
         chapterOverrides: state.chapterOverrides,
         messages: state.messages.slice(-40),
         updatedAt: Date.now()
@@ -114,30 +105,47 @@ function updateCountdown() {
 }
 
 function getTrackerStats() {
-  let total = 0, notesDone = 0, pyqDone = 0;
+  let total = 0, notesDone = 0, fcDone = 0, pyqDone = 0;
   const pendingHighWt = [];
+  const pyqProgressNotes = [];
+
   for (const page of SYLLABUS_PAGES) {
     for (const grp of page.groups) {
       for (const row of grp.rows) {
         total++;
         const ov = state.chapterOverrides[row.id] || {};
-        const hasNotes = ov.notes !== undefined ? ov.notes : row.notes;
-        const pyqVal = ov.pyq !== undefined ? ov.pyq : row.pyq;
+        const hasNotes = ov.notes !== undefined ? Boolean(ov.notes) : Boolean(row.notes);
+        const hasFc = ov.fc !== undefined ? Boolean(ov.fc) : Boolean(row.fc);
+        const pyqVal = ov.pyq !== undefined ? String(ov.pyq).trim() : String(row.pyq || "").trim();
+
         if (hasNotes) notesDone++;
-        if (pyqVal && pyqVal.trim()) pyqDone++;
+        if (hasFc) fcDone++;
+        if (pyqVal) {
+          pyqDone++;
+          pyqProgressNotes.push(`${row.name} (${page.subject}): ${pyqVal}`);
+        }
         if ((!hasNotes || !pyqVal) && row.wt.includes("1.")) {
-          pendingHighWt.push(`${row.name} (${page.subject}, ${row.wt}, notes:${hasNotes ? "done" : "pending"}, pyq:${pyqVal || "pending"})`);
+          pendingHighWt.push(
+            `${row.name} (${page.subject}, ${row.wt}, notes:${hasNotes ? "done" : "pending"}, fc:${hasFc ? "done" : "pending"}, pyq:${pyqVal || "pending"})`
+          );
         }
       }
     }
   }
-  return { total, notesDone, pyqDone, pendingHighWt: pendingHighWt.slice(0, 14) };
+  return {
+    total,
+    notesDone,
+    fcDone,
+    pyqDone,
+    pendingHighWt: pendingHighWt.slice(0, 16),
+    pyqProgressNotes: pyqProgressNotes.slice(0, 20)
+  };
 }
 
 function updateProgressSummaryBar() {
   const s = getTrackerStats();
   document.getElementById("progressSummaryBar").textContent =
-    `Tracker: ${s.notesDone}/${s.total} Notes · ${s.pyqDone}/${s.total} PYQs · Ratio Target 2:2:3`;
+    `Tracker: ${s.notesDone}/${s.total} Notes · ${s.fcDone}/${s.total} Cards · ${s.pyqDone}/${s.total} PYQs · Ratio 2:2:3`;
 }
 
 function escapeHtml(str) {
@@ -327,9 +335,11 @@ Three day modes:
 2. Exam Day (2:00 PM - 5:00 PM exam; MUST include a 5:00 PM - 6:30 PM decompression & light snack break so post-exam exhaustion doesn't ruin the night)
 3. Doubt Class Day (4:00 PM - 8:00 PM coaching)
 
-Current Syllabus & PYQ Tracker Snapshot:
+Current Syllabus & PYQ Form Snapshot:
 - Notes completed: ${stats.notesDone}/${stats.total} chapters
-- 2024/2025 PYQs completed: ${stats.pyqDone}/${stats.total} chapters
+- Flashcards completed: ${stats.fcDone}/${stats.total} chapters
+- PYQ / Done entries recorded: ${stats.pyqDone}/${stats.total} chapters
+- Recorded PYQ / Done values: ${stats.pyqProgressNotes.join("; ") || "None entered yet"}
 - High-weightage pending chapters: ${stats.pendingHighWt.join("; ")}
 
 Coaching Test Calendar:
@@ -428,19 +438,14 @@ async function handleSendPrompt(promptText) {
   }
 }
 
-const inkCanvas = document.getElementById("inkCanvas");
-const inkCtx = inkCanvas.getContext("2d");
-let isDrawing = false;
-let currentStroke = null;
-let selectedIndices = [];
-let dragLast = null;
-
 function renderSyllabusSheet() {
   const page = SYLLABUS_PAGES[state.activePage];
   const sheet = document.getElementById("syllabusSheet");
+  if (!page || !sheet) return;
+
   let html = `
     <div class="sheet-header">
-      <h2>${page.subject} — JEE Main 2027 Syllabus &amp; PYQ Tracker</h2>
+      <h2>${page.subject} — JEE Main 2027 Syllabus &amp; PYQ Form</h2>
       <span>${page.subtitle}</span>
     </div>
     <table class="syl-table">
@@ -450,7 +455,7 @@ function renderSyllabusSheet() {
           <th style="width:105px;">2027 Exp. Wt.</th>
           <th class="chk-cell">Notes</th>
           <th class="chk-cell">Flashcards</th>
-          <th class="pyq-cell">Oldest PYQ</th>
+          <th class="pyq-cell">PYQ / Done</th>
         </tr>
       </thead>
       <tbody>
@@ -465,184 +470,42 @@ function renderSyllabusSheet() {
       const pyq = ov.pyq !== undefined ? ov.pyq : r.pyq;
       html += `
         <tr>
-          <td>${r.name}</td>
-          <td>${r.wt}</td>
-          <td class="chk-cell">${notes ? "✓" : "☐"}</td>
-          <td class="chk-cell">${fc ? "✓" : "☐"}</td>
-          <td class="pyq-cell">${pyq || "—"}</td>
+          <td>${escapeHtml(r.name)}</td>
+          <td>${escapeHtml(r.wt)}</td>
+          <td class="chk-cell"><input type="checkbox" class="form-check" data-row-id="${r.id}" data-field="notes" ${notes ? "checked" : ""} /></td>
+          <td class="chk-cell"><input type="checkbox" class="form-check" data-row-id="${r.id}" data-field="fc" ${fc ? "checked" : ""} /></td>
+          <td class="pyq-cell"><input type="text" class="pyq-input" data-row-id="${r.id}" data-field="pyq" value="${escapeHtml(pyq)}" placeholder="2024 / 45" /></td>
         </tr>
       `;
     }
   }
   html += `</tbody></table>`;
   sheet.innerHTML = html;
-  requestAnimationFrame(resizeInkCanvas);
-}
 
-function resizeInkCanvas() {
-  const stage = document.getElementById("pageStage");
-  const w = stage.clientWidth;
-  const h = stage.clientHeight;
-  if (!w || !h) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  inkCanvas.width = Math.round(w * dpr);
-  inkCanvas.height = Math.round(h * dpr);
-  redrawInk();
-}
+  sheet.querySelectorAll("input.form-check").forEach(chk => {
+    chk.addEventListener("change", async () => {
+      const rowId = chk.dataset.rowId;
+      const field = chk.dataset.field;
+      state.chapterOverrides[rowId] = {
+        ...(state.chapterOverrides[rowId] || {}),
+        [field]: chk.checked
+      };
+      updateProgressSummaryBar();
+      await persistState();
+    });
+  });
 
-function redrawInk() {
-  const stage = document.getElementById("pageStage");
-  const w = stage.clientWidth;
-  const h = stage.clientHeight;
-  const dpr = inkCanvas.width / Math.max(1, w);
-  inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  inkCtx.clearRect(0, 0, w, h);
-
-  const strokes = state.strokesByPage[state.activePage] || [];
-  const drawStroke = (s, isSelected = false) => {
-    if (!s.points || s.points.length === 0) return;
-    inkCtx.save();
-    inkCtx.lineCap = "round";
-    inkCtx.lineJoin = "round";
-    inkCtx.strokeStyle = isSelected ? "#2563eb" : (s.color || "#18181b");
-    inkCtx.lineWidth = s.width || 2.4;
-    inkCtx.beginPath();
-    inkCtx.moveTo(s.points[0].x * w, s.points[0].y * h);
-    for (let i = 1; i < s.points.length; i++) {
-      inkCtx.lineTo(s.points[i].x * w, s.points[i].y * h);
-    }
-    inkCtx.stroke();
-    inkCtx.restore();
-  };
-
-  strokes.forEach((s, idx) => drawStroke(s, selectedIndices.includes(idx)));
-  if (currentStroke) drawStroke(currentStroke, false);
-}
-
-function getNormPt(e) {
-  const rect = inkCanvas.getBoundingClientRect();
-  return {
-    x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-    y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
-  };
-}
-
-function syncSpatialStrokeToProgress(stroke) {
-  if (!stroke || stroke.points.length < 2) return;
-  const page = SYLLABUS_PAGES[state.activePage];
-  const avgX = stroke.points.reduce((acc, p) => acc + p.x, 0) / stroke.points.length;
-  const avgY = stroke.points.reduce((acc, p) => acc + p.y, 0) / stroke.points.length;
-
-  const allRows = page.groups.flatMap(g => g.rows);
-  const headerRatio = 0.08;
-  if (avgY < headerRatio) return;
-  const rowIdx = Math.min(
-    allRows.length - 1,
-    Math.max(0, Math.floor(((avgY - headerRatio) / (1 - headerRatio)) * allRows.length))
-  );
-  const targetRow = allRows[rowIdx];
-  if (!targetRow) return;
-
-  const ov = state.chapterOverrides[targetRow.id] || {};
-  if (avgX >= 0.72 && avgX < 0.81) {
-    ov.notes = true;
-  } else if (avgX >= 0.81 && avgX < 0.90) {
-    ov.fc = true;
-  } else if (avgX >= 0.90) {
-    ov.pyq = "2024-25";
-  }
-  state.chapterOverrides[targetRow.id] = ov;
-  updateProgressSummaryBar();
-}
-
-inkCanvas.addEventListener("pointerdown", (e) => {
-  if (state.stylusOnly && e.pointerType !== "pen") return;
-  e.preventDefault();
-  inkCanvas.setPointerCapture(e.pointerId);
-  const pt = getNormPt(e);
-  const strokes = state.strokesByPage[state.activePage];
-
-  if (state.tool === "eraser") {
-    isDrawing = true;
-    eraseNear(pt);
-    return;
-  }
-
-  if (state.tool === "select") {
-    isDrawing = true;
-    const hit = strokes.findIndex(s =>
-      s.points.some(p => Math.hypot(p.x - pt.x, p.y - pt.y) < 0.025)
-    );
-    if (hit !== -1) {
-      selectedIndices = [hit];
-      dragLast = pt;
-    } else {
-      selectedIndices = [];
-      dragLast = null;
-    }
-    redrawInk();
-    return;
-  }
-
-  isDrawing = true;
-  currentStroke = { color: state.color, width: 2.3, points: [pt] };
-  redrawInk();
-});
-
-inkCanvas.addEventListener("pointermove", (e) => {
-  if (!isDrawing) return;
-  if (state.stylusOnly && e.pointerType !== "pen") return;
-  e.preventDefault();
-  const pt = getNormPt(e);
-
-  if (state.tool === "eraser") {
-    eraseNear(pt);
-    return;
-  }
-
-  if (state.tool === "select" && selectedIndices.length > 0 && dragLast) {
-    const dx = pt.x - dragLast.x;
-    const dy = pt.y - dragLast.y;
-    const strokes = state.strokesByPage[state.activePage];
-    for (const idx of selectedIndices) {
-      for (const p of strokes[idx].points) {
-        p.x += dx;
-        p.y += dy;
-      }
-    }
-    dragLast = pt;
-    redrawInk();
-    return;
-  }
-
-  if (currentStroke) {
-    currentStroke.points.push(pt);
-    redrawInk();
-  }
-});
-
-inkCanvas.addEventListener("pointerup", async () => {
-  if (!isDrawing) return;
-  isDrawing = false;
-  if (currentStroke) {
-    state.strokesByPage[state.activePage].push(currentStroke);
-    syncSpatialStrokeToProgress(currentStroke);
-    currentStroke = null;
-    redrawInk();
-  }
-  await persistState();
-});
-
-function eraseNear(pt) {
-  const strokes = state.strokesByPage[state.activePage];
-  const before = strokes.length;
-  state.strokesByPage[state.activePage] = strokes.filter(
-    s => !s.points.some(p => Math.hypot(p.x - pt.x, p.y - pt.y) < 0.022)
-  );
-  if (state.strokesByPage[state.activePage].length !== before) {
-    selectedIndices = [];
-    redrawInk();
-  }
+  sheet.querySelectorAll("input.pyq-input").forEach(inp => {
+    inp.addEventListener("change", async () => {
+      const rowId = inp.dataset.rowId;
+      state.chapterOverrides[rowId] = {
+        ...(state.chapterOverrides[rowId] || {}),
+        pyq: inp.value.trim()
+      };
+      updateProgressSummaryBar();
+      await persistState();
+    });
+  });
 }
 
 async function initFirebase() {
@@ -672,7 +535,6 @@ async function initFirebase() {
           const snap = await getDoc(doc(db, "users", user.uid, "jee_mentor_state", "main"));
           if (snap.exists()) {
             const cloud = snap.data();
-            if (cloud.strokesByPage) state.strokesByPage = JSON.parse(cloud.strokesByPage);
             if (cloud.chapterOverrides) state.chapterOverrides = cloud.chapterOverrides;
             if (Array.isArray(cloud.messages) && cloud.messages.length > 0) state.messages = cloud.messages;
             renderChat();
@@ -746,54 +608,19 @@ function bindEvents() {
       document.querySelectorAll("[data-page]").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       state.activePage = Number(btn.dataset.page);
-      selectedIndices = [];
       renderSyllabusSheet();
     });
   });
 
-  document.querySelectorAll("[data-tool]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-tool]").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.tool = btn.dataset.tool;
-      selectedIndices = [];
-      redrawInk();
-    });
-  });
-
-  document.querySelectorAll(".swatch").forEach(sw => {
-    sw.addEventListener("click", () => {
-      document.querySelectorAll(".swatch").forEach(s => s.classList.remove("active"));
-      sw.classList.add("active");
-      state.color = sw.dataset.color;
-    });
-  });
-
-  const stylusLockBtn = document.getElementById("stylusLockBtn");
-  const syncStylusBtnUI = () => {
-    stylusLockBtn.textContent = state.stylusOnly ? "Stylus Only: ON" : "Stylus + Touch";
-    stylusLockBtn.classList.toggle("active", state.stylusOnly);
-    inkCanvas.style.touchAction = state.stylusOnly ? "pan-y" : "none";
-  };
-  syncStylusBtnUI();
-
-  stylusLockBtn.addEventListener("click", async () => {
-    state.stylusOnly = !state.stylusOnly;
-    syncStylusBtnUI();
-    await persistState();
-  });
-
-  document.getElementById("undoStrokeBtn").addEventListener("click", async () => {
-    state.strokesByPage[state.activePage].pop();
-    selectedIndices = [];
-    redrawInk();
-    await persistState();
-  });
-
-  document.getElementById("clearPageBtn").addEventListener("click", async () => {
-    state.strokesByPage[state.activePage] = [];
-    selectedIndices = [];
-    redrawInk();
+  document.getElementById("resetPageOverridesBtn").addEventListener("click", async () => {
+    const page = SYLLABUS_PAGES[state.activePage];
+    for (const grp of page.groups) {
+      for (const r of grp.rows) {
+        delete state.chapterOverrides[r.id];
+      }
+    }
+    renderSyllabusSheet();
+    updateProgressSummaryBar();
     await persistState();
   });
 
@@ -861,10 +688,6 @@ function bindEvents() {
     } catch (err) {
       alert(err.message);
     }
-  });
-
-  window.addEventListener("resize", () => {
-    if (state.activeTab === "tracker") resizeInkCanvas();
   });
 }
 

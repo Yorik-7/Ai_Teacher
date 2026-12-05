@@ -21,15 +21,7 @@
   box-sizing: border-box;
 }
 
-/* Lock the whole viewport so the front page never scrolls */
-html {
-  height: 100%;
-  width: 100%;
-  overflow: hidden;
-  position: fixed;
-}
-
-body {
+html, body {
   margin: 0;
   padding: 0;
   height: 100dvh;
@@ -43,7 +35,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Fixed top bar */
 .topbar {
   flex: 0 0 54px;
   height: 54px;
@@ -142,7 +133,6 @@ body {
   display: none !important;
 }
 
-/* Front page chat container: fits strictly inside remaining viewport height */
 .chat-shell {
   flex: 1 1 auto;
   min-height: 0;
@@ -157,7 +147,6 @@ body {
   overflow: hidden;
 }
 
-/* Fixed sub-bar above messages */
 .chat-subbar {
   flex: 0 0 auto;
   display: flex;
@@ -193,7 +182,6 @@ body {
   background: var(--bg-subtle);
 }
 
-/* ONLY this reply / text space scrolls */
 .chat-messages {
   flex: 1 1 auto;
   min-height: 0;
@@ -343,7 +331,6 @@ body {
   opacity: 0.92;
 }
 
-/* Compact fixed input bar at bottom */
 .chat-composer {
   flex: 0 0 auto;
   padding: 8px 0 10px;
@@ -395,7 +382,6 @@ body {
   cursor: not-allowed;
 }
 
-/* Tracker view scrolls inside its own shell */
 .tracker-shell {
   flex: 1 1 auto;
   min-height: 0;
@@ -451,19 +437,6 @@ body {
   background: var(--accent);
   color: #ffffff;
   border-color: var(--accent);
-}
-
-.swatch {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  cursor: pointer;
-}
-
-.swatch.active {
-  border-color: var(--text-primary);
-  transform: scale(1.12);
 }
 
 .page-stage {
@@ -529,28 +502,42 @@ body {
 
 .chk-cell {
   text-align: center;
-  width: 78px;
+  width: 82px;
   font-weight: 700;
 }
 
 .pyq-cell {
   text-align: center;
-  width: 92px;
+  width: 104px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.76rem;
 }
 
-#inkCanvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 10;
-  touch-action: pan-y;
-  cursor: crosshair;
+.form-check {
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+  accent-color: var(--accent);
 }
 
-/* Modal */
+.pyq-input {
+  width: 88px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  text-align: center;
+  background: var(--bg-app);
+  color: var(--text-primary);
+}
+
+.pyq-input:focus {
+  outline: none;
+  border-color: var(--blue);
+  background: #ffffff;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -607,30 +594,4 @@ body {
   flex-wrap: wrap;
   justify-content: flex-end;
   margin-top: 10px;
-}
-
-.syllabus-sheet {
-  padding: 18px 20px;
-}
-.form-check {
-  width: 17px;
-  height: 17px;
-  cursor: pointer;
-  accent-color: var(--accent);
-}
-.pyq-input {
-  width: 86px;
-  padding: 4px 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.76rem;
-  text-align: center;
-  background: var(--bg-app);
-  color: var(--text-primary);
-}
-.pyq-input:focus {
-  outline: none;
-  border-color: var(--blue);
-  background: #ffffff;
 }
