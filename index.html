@@ -1,0 +1,1568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JEE 2027 Command Center & Study Mentor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+  <style>
+    :root {
+      --bg-app: #f7f7f5;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f0f0ec;
+      --border: #e2e2dc;
+      --border-strong: #c8c8be;
+      --text-primary: #18181b;
+      --text-secondary: #52525b;
+      --text-muted: #71717a;
+      --accent: #18181b;
+      --accent-hover: #27272a;
+      --blue: #2563eb;
+      --green: #059669;
+      --amber: #d97706;
+      --red: #dc2626;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+      --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-app); color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Minimal Header */
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      height: 56px; padding: 0 18px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 0.96rem; letter-spacing: -0.02em;
+    }
+    .brand-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem; font-weight: 600;
+      padding: 2px 7px; border-radius: 6px;
+      background: var(--bg-subtle); color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .nav-group {
+      display: flex; align-items: center; gap: 6px;
+      background: var(--bg-subtle); padding: 3px; border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .nav-btn {
+      border: none; background: transparent; color: var(--text-secondary);
+      font-family: inherit; font-size: 0.84rem; font-weight: 600;
+      padding: 6px 14px; border-radius: 7px; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .nav-btn.active {
+      background: var(--bg-surface); color: var(--text-primary);
+      box-shadow: var(--shadow-sm);
+    }
+    .status-btn {
+      display: flex; align-items: center; gap: 8px;
+      border: 1px solid var(--border); background: var(--bg-surface);
+      color: var(--text-primary); font-family: inherit;
+      font-size: 0.8rem; font-weight: 500;
+      padding: 6px 12px; border-radius: 999px; cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .status-btn:hover { border-color: var(--border-strong); }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--amber); flex-shrink: 0;
+    }
+    .status-dot.online { background: var(--green); }
+    .status-dot.error { background: var(--red); }
+
+    .hidden { display: none !important; }
+
+    /* Main Centered Chat View */
+    .chat-shell {
+      height: calc(100vh - 56px);
+      max-width: 880px; margin: 0 auto;
+      display: flex; flex-direction: column;
+      padding: 0 16px;
+    }
+    .chat-subbar {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 8px;
+      padding: 12px 0 8px;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.78rem; color: var(--text-secondary);
+    }
+    .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .quick-chip {
+      border: 1px solid var(--border); background: var(--bg-surface);
+      color: var(--text-primary); font-size: 0.76rem; font-weight: 500;
+      padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    }
+    .quick-chip:hover { background: var(--bg-subtle); }
+
+    .chat-messages {
+      flex: 1; overflow-y: auto;
+      padding: 18px 4px 24px;
+      display: flex; flex-direction: column; gap: 14px;
+      scroll-behavior: smooth;
+    }
+    .msg {
+      max-width: 86%; padding: 13px 16px;
+      border-radius: 14px; font-size: 0.92rem; line-height: 1.58;
+      word-wrap: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: var(--accent); color: #ffffff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.assistant {
+      align-self: flex-start;
+      background: var(--bg-surface); color: var(--text-primary);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      border-bottom-left-radius: 4px;
+    }
+    .msg.assistant h2, .msg.assistant h3, .msg.assistant h4 {
+      margin: 10px 0 6px; font-size: 0.98rem; letter-spacing: -0.01em;
+    }
+    .msg.assistant p { margin: 0 0 8px; }
+    .msg.assistant p:last-child { margin-bottom: 0; }
+    .msg.assistant ul, .msg.assistant ol { margin: 4px 0 10px 20px; padding: 0; }
+    .msg.assistant li { margin-bottom: 4px; }
+    .msg.assistant code {
+      font-family: 'JetBrains Mono', monospace; font-size: 0.82rem;
+      background: var(--bg-subtle); padding: 1px 5px; border-radius: 4px;
+    }
+    .msg.assistant pre {
+      background: #18181b; color: #f4f4f5; padding: 11px 13px;
+      border-radius: 9px; overflow-x: auto; font-size: 0.8rem;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .msg.assistant blockquote {
+      margin: 8px 0; padding: 6px 12px;
+      border-left: 3px solid var(--blue); background: var(--bg-subtle);
+      border-radius: 0 6px 6px 0; color: var(--text-secondary);
+    }
+    .msg.assistant table {
+      width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 0.82rem;
+    }
+    .msg.assistant th, .msg.assistant td {
+      border: 1px solid var(--border); padding: 6px 8px; text-align: left;
+    }
+    .msg.assistant th { background: var(--bg-subtle); font-weight: 600; }
+
+    /* Inline Timetable Card inside Chat */
+    .tt-card {
+      margin-top: 12px; padding: 12px 14px;
+      border: 1px solid var(--border-strong); border-radius: 12px;
+      background: var(--bg-app);
+    }
+    .tt-card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+    }
+    .tt-card-title { font-weight: 700; font-size: 0.88rem; }
+    .tt-pdf-btn {
+      border: none; background: var(--blue); color: #fff;
+      font-family: inherit; font-size: 0.78rem; font-weight: 600;
+      padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    }
+    .tt-pdf-btn:hover { opacity: 0.92; }
+
+    .chat-composer {
+      padding: 12px 0 16px;
+      background: var(--bg-app);
+      display: flex; gap: 8px; align-items: flex-end;
+    }
+    .chat-input {
+      flex: 1; resize: none; min-height: 46px; max-height: 140px;
+      border: 1px solid var(--border-strong); border-radius: 12px;
+      background: var(--bg-surface); color: var(--text-primary);
+      font-family: inherit; font-size: 0.92rem; padding: 11px 14px;
+      outline: none;
+    }
+    .chat-input:focus { border-color: var(--accent); }
+    .send-btn {
+      height: 46px; padding: 0 18px;
+      border: none; border-radius: 12px;
+      background: var(--accent); color: #ffffff;
+      font-family: inherit; font-size: 0.88rem; font-weight: 600;
+      cursor: pointer;
+    }
+    .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Syllabus & PYQ Vector Tracker View */
+    .tracker-shell {
+      max-width: 1140px; margin: 0 auto; padding: 16px;
+    }
+    .tracker-toolbar {
+      position: sticky; top: 64px; z-index: 30;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 8px 12px; margin-bottom: 14px;
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 8px; box-shadow: var(--shadow-sm);
+    }
+    .tool-cluster { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .t-btn {
+      border: 1px solid var(--border); background: var(--bg-surface);
+      color: var(--text-primary); font-family: inherit;
+      font-size: 0.8rem; font-weight: 600;
+      padding: 6px 11px; border-radius: 8px; cursor: pointer;
+    }
+    .t-btn.active {
+      background: var(--accent); color: #ffffff; border-color: var(--accent);
+    }
+    .swatch {
+      width: 22px; height: 22px; border-radius: 50%;
+      border: 2px solid transparent; cursor: pointer;
+    }
+    .swatch.active { border-color: var(--text-primary); transform: scale(1.12); }
+
+    .page-stage {
+      position: relative; width: 100%;
+      background: #ffffff; border: 1px solid var(--border);
+      border-radius: 12px; box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .syllabus-sheet {
+      padding: 20px 22px; pointer-events: none; user-select: none;
+    }
+    .sheet-header {
+      display: flex; justify-content: space-between; align-items: baseline;
+      border-bottom: 2px solid var(--text-primary); padding-bottom: 8px; margin-bottom: 12px;
+    }
+    .sheet-header h2 { margin: 0; font-size: 1.05rem; }
+    .sheet-header span { font-size: 0.78rem; color: var(--text-secondary); font-family: 'JetBrains Mono', monospace; }
+
+    .syl-table {
+      width: 100%; border-collapse: collapse; font-size: 0.8rem;
+    }
+    .syl-table th, .syl-table td {
+      border: 1px solid #d4d4d8; padding: 6px 8px;
+    }
+    .syl-table th {
+      background: #f4f4f5; text-align: left; font-weight: 600;
+    }
+    .syl-group-row td {
+      background: #fafafa; font-weight: 700; color: var(--text-secondary);
+      font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .chk-cell { text-align: center; width: 78px; font-weight: 700; }
+    .pyq-cell { text-align: center; width: 92px; font-family: 'JetBrains Mono', monospace; font-size: 0.76rem; }
+
+    #inkCanvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      z-index: 10;
+      /* Allow single-finger vertical scrolling while stylus draws directly */
+      touch-action: pan-y;
+      cursor: crosshair;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 60;
+      background: rgba(24, 24, 27, 0.45);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-card {
+      width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto;
+      background: var(--bg-surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px; box-shadow: var(--shadow-md);
+    }
+    .modal-card h3 { margin: 0 0 12px; font-size: 1.05rem; }
+    .field { margin-bottom: 12px; }
+    .field label {
+      display: block; font-size: 0.78rem; font-weight: 600;
+      color: var(--text-secondary); margin-bottom: 4px;
+    }
+    .field input, .field select {
+      width: 100%; padding: 9px 11px;
+      border: 1px solid var(--border-strong); border-radius: 8px;
+      font-family: inherit; font-size: 0.86rem;
+    }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>JEE 2027 Mentor</span>
+      <span class="brand-tag" id="countdownTag">Target: 20 Jan 2027</span>
+    </div>
+
+    <nav class="nav-group">
+      <button type="button" class="nav-btn active" id="navCoachBtn">Study Mentor</button>
+      <button type="button" class="nav-btn" id="navTrackerBtn">Syllabus &amp; PYQ Tracker</button>
+    </nav>
+
+    <button type="button" class="status-btn" id="openSettingsBtn">
+      <span class="status-dot" id="syncDot"></span>
+      <span id="syncLabel">Local Mode</span>
+    </button>
+  </header>
+
+  <!-- MAIN PAGE: FULL-SCREEN CENTERED STUDY MENTOR CHAT -->
+  <main id="coachView" class="chat-shell">
+    <div class="chat-subbar">
+      <span id="progressSummaryBar">Loading tracker stats...</span>
+      <div class="pill-row">
+        <button type="button" class="quick-chip" data-prompt="Today is a Full Free Day. Build my 2:2:3 timetable with specific chapters I am behind on.">Free Day Plan</button>
+        <button type="button" class="quick-chip" data-prompt="Today I have an exam from 2:00 PM to 5:00 PM. Build my recovery + 2:2:3 timetable.">Exam Day (2–5 PM)</button>
+        <button type="button" class="quick-chip" data-prompt="Today I have doubt classes from 4:00 PM to 8:00 PM. Build my 2:2:3 timetable around it.">Doubt Class (4–8 PM)</button>
+        <button type="button" class="quick-chip" data-prompt="Audit my syllabus progress strictly and tell me what high-weightage chapters I am neglecting.">Strict Audit</button>
+      </div>
+    </div>
+
+    <div id="chatMessages" class="chat-messages"></div>
+
+    <form id="chatForm" class="chat-composer">
+      <textarea id="chatInput" class="chat-input" rows="1" placeholder="Tell your mentor what kind of day today is, what's distracting you, or ask for a timetable PDF..."></textarea>
+      <button type="submit" id="sendBtn" class="send-btn">Send</button>
+    </form>
+  </main>
+
+  <!-- SECOND VIEW: 3-PAGE STYLUS-ONLY SYLLABUS & PYQ TRACKER -->
+  <section id="trackerView" class="tracker-shell hidden">
+    <div class="tracker-toolbar">
+      <div class="tool-cluster">
+        <button type="button" class="t-btn active" data-page="0">Page 1: Physics</button>
+        <button type="button" class="t-btn" data-page="1">Page 2: Chemistry</button>
+        <button type="button" class="t-btn" data-page="2">Page 3: Maths</button>
+      </div>
+
+      <div class="tool-cluster">
+        <button type="button" class="t-btn active" data-tool="pen">Pen</button>
+        <button type="button" class="t-btn" data-tool="eraser">Eraser</button>
+        <button type="button" class="t-btn" data-tool="select">Select</button>
+        <button type="button" class="swatch active" data-color="#18181b" style="background:#18181b;" title="Black Ink"></button>
+        <button type="button" class="swatch" data-color="#2563eb" style="background:#2563eb;" title="Blue Ink"></button>
+        <button type="button" class="swatch" data-color="#dc2626" style="background:#dc2626;" title="Red Ink"></button>
+        <button type="button" class="swatch" data-color="#059669" style="background:#059669;" title="Green Ink"></button>
+      </div>
+
+      <div class="tool-cluster">
+        <button type="button" class="t-btn active" id="stylusLockBtn" title="Only S Pen / Stylus draws; finger scrolls page">Stylus Only: ON</button>
+        <button type="button" class="t-btn" id="undoStrokeBtn">Undo</button>
+        <button type="button" class="t-btn" id="clearPageBtn">Clear Page</button>
+      </div>
+    </div>
+
+    <div class="page-stage" id="pageStage">
+      <div id="syllabusSheet" class="syllabus-sheet"></div>
+      <canvas id="inkCanvas"></canvas>
+    </div>
+  </section>
+
+  <!-- SETTINGS & ONE-TIME FIREBASE SIGN-IN MODAL -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Account, Cloud Sync &amp; Model Settings</h3>
+      <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
+        Connected to Firebase project <strong>jee-cards</strong> with persistent local sign-in. Once signed in, your session stays active across reloads.
+      </p>
+
+      <div id="authStatusBox" style="padding:10px 12px;border-radius:10px;background:var(--bg-subtle);font-size:0.83rem;margin-bottom:12px;">
+        Checking sign-in status...
+      </div>
+
+      <div id="authFormFields">
+        <div class="field">
+          <label for="authEmailInput">Email</label>
+          <input type="email" id="authEmailInput" placeholder="you@example.com" />
+        </div>
+        <div class="field">
+          <label for="authPassInput">Password</label>
+          <input type="password" id="authPassInput" placeholder="Minimum 6 characters" />
+        </div>
+        <div class="btn-row" style="justify-content:flex-start;margin-bottom:14px;">
+          <button type="button" class="t-btn active" id="emailSignInBtn">Sign In</button>
+          <button type="button" class="t-btn" id="emailSignUpBtn">Create Account</button>
+          <button type="button" class="t-btn" id="googleSignInBtn">Google Sign-In</button>
+        </div>
+      </div>
+
+      <div id="signedInActions" class="hidden" style="margin-bottom:14px;">
+        <button type="button" class="t-btn" id="signOutBtn" style="color:var(--red);border-color:var(--red);">Sign Out</button>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+
+      <div class="field">
+        <label for="modelSelect">Gemini Model</label>
+        <select id="modelSelect">
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Default Fast Mentor)</option>
+          <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-4-neon">gemini-4-neon</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="geminiKeyInput">Gemini API Key (Optional in preview; required on Render)</label>
+        <input type="password" id="geminiKeyInput" placeholder="AIzaSy..." />
+      </div>
+
+      <div class="btn-row">
+        <button type="button" class="t-btn" id="clearChatBtn">Reset Chat</button>
+        <button type="button" class="t-btn active" id="saveSettingsBtn">Save &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import {
+      getAuth,
+      setPersistence,
+      browserLocalPersistence,
+      onAuthStateChanged,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDjr-3V0dBoUUv4ihFMwtcBbQixzXp8pVQ",
+      authDomain: "jee-cards.firebaseapp.com",
+      projectId: "jee-cards",
+      storageBucket: "jee-cards.firebasestorage.app",
+      messagingSenderId: "631106715527",
+      appId: "1:631106715527:web:1c14cee3612a95552b1d22",
+      measurementId: "G-SBLMCEGJJP"
+    };
+
+    const SYLLABUS_PAGES = [
+      {
+        subject: "Physics",
+        subtitle: "Page 1 of 3 — Class 11 & 12 NTA JEE Main 2027 Tracker",
+        groups: [
+          {
+            title: "Class 11 — Mechanics",
+            rows: [
+              { id: "p1", name: "Units and Measurements", wt: "1.7 Q (6.9m)", notes: false, fc: false, pyq: "" },
+              { id: "p2", name: "Motion in a Straight Line", wt: "0.5 Q (1.9m)", notes: true, fc: false, pyq: "2024" },
+              { id: "p3", name: "Motion in a Plane", wt: "0.5 Q (2.1m)", notes: true, fc: false, pyq: "2025" },
+              { id: "p4", name: "Laws of Motion", wt: "0.6 Q (2.3m)", notes: false, fc: false, pyq: "2024" },
+              { id: "p5", name: "Work, Energy and Power", wt: "0.8 Q (3.2m)", notes: true, fc: false, pyq: "" },
+              { id: "p6", name: "System of Particles & Rotational Motion", wt: "1.8 Q (7.4m)", notes: false, fc: false, pyq: "" },
+              { id: "p7", name: "Gravitation", wt: "0.7 Q (2.9m)", notes: false, fc: false, pyq: "" },
+              { id: "p8", name: "Mechanical Properties of Solids", wt: "0.4 Q (1.5m)", notes: false, fc: false, pyq: "" },
+              { id: "p9", name: "Mechanical Properties of Fluids", wt: "1.4 Q (5.5m)", notes: false, fc: false, pyq: "" }
+            ]
+          },
+          {
+            title: "Class 11 — Heat, Thermodynamics, Oscillations & Waves",
+            rows: [
+              { id: "p10", name: "Thermal Properties of Matter", wt: "0.7 Q (2.7m)", notes: false, fc: false, pyq: "" },
+              { id: "p11", name: "Kinetic Theory of Gases", wt: "0.6 Q (2.5m)", notes: false, fc: false, pyq: "" },
+              { id: "p12", name: "Thermodynamics", wt: "1.2 Q (4.6m)", notes: true, fc: false, pyq: "" },
+              { id: "p13", name: "Oscillations (SHM)", wt: "0.5 Q (1.9m)", notes: false, fc: false, pyq: "" },
+              { id: "p14", name: "Waves", wt: "0.7 Q (2.7m)", notes: false, fc: false, pyq: "" }
+            ]
+          },
+          {
+            title: "Class 12 — Electrodynamics, Optics & Modern Physics",
+            rows: [
+              { id: "p15", name: "Electric Charges and Fields", wt: "1.4 Q (5.7m)", notes: true, fc: false, pyq: "" },
+              { id: "p16", name: "Electrostatic Potential & Capacitance", wt: "1.1 Q (4.4m)", notes: false, fc: false, pyq: "" },
+              { id: "p17", name: "Current Electricity", wt: "0.9 Q (3.6m)", notes: false, fc: false, pyq: "" },
+              { id: "p18", name: "Moving Charges and Magnetism", wt: "1.3 Q (5.1m)", notes: false, fc: false, pyq: "" },
+              { id: "p19", name: "Magnetism and Matter", wt: "0.2 Q (0.6m)", notes: false, fc: false, pyq: "" },
+              { id: "p20", name: "Electromagnetic Induction", wt: "0.4 Q (1.5m)", notes: false, fc: false, pyq: "" },
+              { id: "p21", name: "Alternating Current", wt: "0.7 Q (2.7m)", notes: false, fc: false, pyq: "" },
+              { id: "p22", name: "Electromagnetic Waves", wt: "0.7 Q (2.9m)", notes: false, fc: false, pyq: "" },
+              { id: "p23", name: "Ray Optics and Optical Instruments", wt: "2.2 Q (8.8m)", notes: true, fc: false, pyq: "" },
+              { id: "p24", name: "Wave Optics", wt: "1.0 Q (4.0m)", notes: false, fc: false, pyq: "" },
+              { id: "p25", name: "Dual Nature of Radiation and Matter", wt: "1.0 Q (4.0m)", notes: false, fc: false, pyq: "" },
+              { id: "p26", name: "Atoms", wt: "0.6 Q (2.5m)", notes: false, fc: false, pyq: "" },
+              { id: "p27", name: "Nuclei", wt: "0.4 Q (1.7m)", notes: false, fc: false, pyq: "" },
+              { id: "p28", name: "Semiconductor Electronics", wt: "1.0 Q (4.0m)", notes: false, fc: false, pyq: "" },
+              { id: "p29", name: "Experimental Physics (Vernier, Screw Gauge)", wt: "Incl.", notes: false, fc: false, pyq: "" }
+            ]
+          }
+        ]
+      },
+      {
+        subject: "Chemistry",
+        subtitle: "Page 2 of 3 — Physical, Inorganic & Organic Tracker",
+        groups: [
+          {
+            title: "Class 11 — Physical, Inorganic & Organic",
+            rows: [
+              { id: "c1", name: "Some Basic Concepts of Chemistry", wt: "1.2 Q (4.6m)", notes: true, fc: false, pyq: "" },
+              { id: "c2", name: "Structure of Atom", wt: "1.0 Q (4.0m)", notes: true, fc: false, pyq: "2025" },
+              { id: "c3", name: "Thermodynamics", wt: "1.6 Q (6.3m)", notes: false, fc: false, pyq: "" },
+              { id: "c4", name: "Equilibrium", wt: "1.4 Q (5.7m)", notes: true, fc: false, pyq: "2024" },
+              { id: "c5", name: "Redox Reactions", wt: "0.2 Q (0.6m)", notes: true, fc: false, pyq: "2024" },
+              { id: "c6", name: "Classification & Periodicity", wt: "1.1 Q (4.2m)", notes: true, fc: false, pyq: "" },
+              { id: "c7", name: "Chemical Bonding & Molecular Structure", wt: "0.7 Q (2.9m)", notes: false, fc: false, pyq: "" },
+              { id: "c8", name: "The p-Block Elements (Groups 13 & 14)", wt: "0.5 Q (1.9m)", notes: true, fc: false, pyq: "" },
+              { id: "c9", name: "GOC (Basic Principles & Techniques)", wt: "2.1 Q (8.4m)", notes: true, fc: false, pyq: "" },
+              { id: "c10", name: "Hydrocarbons", wt: "1.0 Q (4.0m)", notes: false, fc: false, pyq: "" }
+            ]
+          },
+          {
+            title: "Class 12 — Physical, Inorganic & Organic",
+            rows: [
+              { id: "c11", name: "Solutions", wt: "1.4 Q (5.7m)", notes: true, fc: true, pyq: "" },
+              { id: "c12", name: "Electrochemistry", wt: "1.2 Q (4.8m)", notes: true, fc: false, pyq: "" },
+              { id: "c13", name: "Chemical Kinetics", wt: "1.3 Q (5.3m)", notes: true, fc: false, pyq: "" },
+              { id: "c14", name: "The p-Block Elements (Groups 15 to 18)", wt: "0.5 Q (2.1m)", notes: false, fc: false, pyq: "" },
+              { id: "c15", name: "The d- and f-Block Elements", wt: "1.3 Q (5.1m)", notes: true, fc: false, pyq: "" },
+              { id: "c16", name: "Coordination Compounds", wt: "2.1 Q (8.4m)", notes: true, fc: false, pyq: "" },
+              { id: "c17", name: "Principles Related to Practical Chemistry", wt: "0.7 Q (2.7m)", notes: false, fc: false, pyq: "" },
+              { id: "c18", name: "Haloalkanes and Haloarenes", wt: "1.1 Q (4.4m)", notes: true, fc: true, pyq: "" },
+              { id: "c19", name: "Alcohols, Phenols and Ethers", wt: "0.8 Q (3.2m)", notes: true, fc: false, pyq: "" },
+              { id: "c20", name: "Aldehydes, Ketones and Carboxylic Acids", wt: "1.7 Q (6.9m)", notes: true, fc: false, pyq: "" },
+              { id: "c21", name: "Amines", wt: "1.0 Q (4.0m)", notes: false, fc: false, pyq: "" },
+              { id: "c22", name: "Biomolecules", wt: "1.2 Q (4.6m)", notes: false, fc: false, pyq: "" }
+            ]
+          }
+        ]
+      },
+      {
+        subject: "Mathematics",
+        subtitle: "Page 3 of 3 — Algebra, Coordinate Geometry, Calculus & Vectors",
+        groups: [
+          {
+            title: "Class 11 — Algebra, Trigonometry & Coordinate Geometry",
+            rows: [
+              { id: "m1", name: "Sets, Relations and Functions (Basics)", wt: "1.1 Q (4.2m)", notes: true, fc: false, pyq: "" },
+              { id: "m2", name: "Complex Numbers", wt: "0.8 Q (3.4m)", notes: true, fc: false, pyq: "2025" },
+              { id: "m3", name: "Quadratic Equations", wt: "0.8 Q (3.4m)", notes: false, fc: false, pyq: "2024" },
+              { id: "m4", name: "Permutations and Combinations", wt: "1.1 Q (4.4m)", notes: true, fc: false, pyq: "2025" },
+              { id: "m5", name: "Binomial Theorem", wt: "1.3 Q (5.1m)", notes: true, fc: false, pyq: "" },
+              { id: "m6", name: "Sequences and Series", wt: "1.4 Q (5.5m)", notes: true, fc: false, pyq: "" },
+              { id: "m7", name: "Statistics", wt: "0.5 Q (1.9m)", notes: true, fc: false, pyq: "" },
+              { id: "m8", name: "Trigonometric Ratios and Identities", wt: "0.3 Q (1.1m)", notes: true, fc: false, pyq: "" },
+              { id: "m9", name: "Trigonometric Equations", wt: "0.4 Q (1.5m)", notes: false, fc: false, pyq: "" },
+              { id: "m10", name: "Straight Lines", wt: "1.1 Q (4.2m)", notes: true, fc: true, pyq: "" },
+              { id: "m11", name: "Circles", wt: "0.5 Q (1.9m)", notes: true, fc: false, pyq: "" },
+              { id: "m12", name: "Conic Sections: Parabola", wt: "0.8 Q (3.4m)", notes: true, fc: false, pyq: "" },
+              { id: "m13", name: "Conic Sections: Ellipse", wt: "0.8 Q (3.4m)", notes: true, fc: false, pyq: "" },
+              { id: "m14", name: "Conic Sections: Hyperbola", wt: "0.6 Q (2.5m)", notes: false, fc: false, pyq: "" }
+            ]
+          },
+          {
+            title: "Class 12 — Algebra, Calculus & Vectors/3D",
+            rows: [
+              { id: "m15", name: "Matrices and Determinants", wt: "1.7 Q (6.9m)", notes: false, fc: false, pyq: "" },
+              { id: "m16", name: "Probability", wt: "1.1 Q (4.4m)", notes: false, fc: false, pyq: "" },
+              { id: "m17", name: "Functions", wt: "1.1 Q (4.4m)", notes: true, fc: false, pyq: "" },
+              { id: "m18", name: "Inverse Trigonometric Functions", wt: "0.6 Q (2.3m)", notes: true, fc: false, pyq: "" },
+              { id: "m19", name: "Limits, Continuity & Differentiability", wt: "1.4 Q (5.7m)", notes: true, fc: true, pyq: "" },
+              { id: "m20", name: "Applications of Derivatives", wt: "0.7 Q (2.7m)", notes: false, fc: false, pyq: "" },
+              { id: "m21", name: "Indefinite Integration", wt: "0.4 Q (1.7m)", notes: true, fc: false, pyq: "" },
+              { id: "m22", name: "Definite Integration", wt: "1.1 Q (4.2m)", notes: false, fc: false, pyq: "" },
+              { id: "m23", name: "Application of Integrals (Area)", wt: "0.8 Q (3.2m)", notes: false, fc: false, pyq: "" },
+              { id: "m24", name: "Differential Equations", wt: "1.3 Q (5.1m)", notes: true, fc: false, pyq: "" },
+              { id: "m25", name: "Vector Algebra", wt: "1.2 Q (4.6m)", notes: true, fc: false, pyq: "" },
+              { id: "m26", name: "Three-Dimensional Geometry", wt: "1.8 Q (7.4m)", notes: true, fc: false, pyq: "" }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const BATCH_A_PLANNER = `
+Aakash Gandhinagar Batch A Revision & Test Planner (Nov 2026 - Jan 2027):
+- Day 1 (02/11/2026): Motion in a Plane, Units & Measurements | Redox, Volumetric, Stoichiometry | Quadratic Equations
+- Day 2: Motion in Straight Line & Plane | Structure of Atom | Sequences & Series
+- Day 3: Laws of Motion | Equilibrium | Complex Numbers I+II
+- Day 4: Work, Energy & Power | Equilibrium | Complex Numbers I+II
+- AIATS 02 Online (15-11 Sun 2:00-5:00 PM) & Revision Test Offline 01 (16-11 Mon 11:15-2:15 PM)
+- Day 5: Rotational Motion | Thermodynamics | Binomial Theorem
+- Revision Test Offline 02 (18-11 Wed 4:00-7:00 PM)
+- Day 6-7 & 22 Nov Sun (NSEP, NSEC, NSEA): Electrostatics, Rotation, Gravitation, Solids | Electrochemistry, Thermodynamics, Mole Concept | Matrices & Determinants, P&C, Probability, Trigonometry
+- Revision Test Offline 03 (23-11 Mon 11:15-2:15 PM)
+- Day 8 & UT-5 (25-11 Wed Online 4:00-7:00 PM): LOM, WEP, Fluids, Wave Optics, Dual Nature, Atoms | Atom, Equilibrium, p-Block 13-18, d&f Block, Coordination | Complex, Binomial, Statistics, AOI, DE, Vectors
+- Revision Test Offline 04 (26-11 Thu 11:15-2:15 PM): Rotation | Thermodynamics | P&C, Probability
+- Day 9: Thermal Properties | GOC | Straight Lines
+- Day 10: Thermodynamics & KTG | Hydrocarbons | Conic Sections-I
+- AIATS 02-A Online (29-11 Sun) & Revision Test Offline 05 (30-11 Mon 11:15-2:15 PM)
+- Day 11 & Revision Test Offline 06 (02-12 Wed 4:00-7:00 PM): Gravitation, Solids, Fluids, Oscillations | Chemical Kinetics, Solutions, Bonding, GOC, Hydrocarbons | Functions, ITF, Conic Sections-II
+- Day 12 & Revision Test Offline 07 (06-12 Sun 2:00-5:00 PM): Capacitor, Current Electricity, Waves | Periodicity, p-Block 13-18, Redox | LCD, AOD, Conic Sections-II
+- Day 13: Heat & Thermo, Oscillations (Doubt) | Straight Line & Conics (Doubt)
+- UT-6 (09-12 Wed Online 4:00-7:00 PM) & Revision Test Offline 08 (10-12 Thu 11:15-2:15 PM): Nuclei, Semiconductors, Exp Physics | Practical Chemistry | 3D Geometry, Probability
+- Day 14 & Revision Test Offline 09 (12-12 Sat 4:00-7:00 PM): Magnetism | Haloalkanes | Indefinite Integrals
+- TE-3A (13 Dec 2026 JEE Adv 6 hrs) & Revision Test Offline 10 (13-12 Sun 2:00-5:00 PM): EMI, AC | Alcohols, Aldehydes & Ketones | Definite Integrals
+- Revision Test Offline 11 (14-12 Mon 4:00-7:00 PM): Ray & Wave Optics | Carboxylic Acids, Amines, Biomolecules | AOI, DE
+- Revision Test Offline 12 (16-12 Wed 4:00-7:00 PM): Modern Physics | Coordination, d&f Block, Qualitative Analysis | Vectors, 3D Geometry
+- AIATS-3 (19 Dec Sat 4-7 PM JEE Main) & AIATS-3-A (20 Dec Sun JEE Adv)
+- AIATS-4 (26 Dec Sat 4-7 PM Full Class XII JEE Main) & AIATS-4-A (27 Dec Sun Full Class XII JEE Adv)
+- Total 52 Tests between 01 Nov 2026 and 20 Jan 2027 (including 19 Original JEE Main Papers + 12 FTS Papers).
+`;
+
+    const STORAGE_KEY = "jee_2027_mentor_v4";
+    const VALID_MODELS = [
+      "gemini-3.5-flash-lite",
+      "gemini-3.6-flash",
+      "gemini-3.8-flash",
+      "gemini-3.1-flash-lite",
+      "gemini-4-hydrogen",
+      "gemini-4-neon"
+    ];
+
+    const state = {
+      activeTab: "coach",
+      activePage: 0,
+      tool: "pen",
+      color: "#18181b",
+      stylusOnly: true,
+      model: "gemini-3.5-flash-lite",
+      geminiKey: "",
+      user: null,
+      strokesByPage: [[], [], []],
+      chapterOverrides: {},
+      messages: [
+        {
+          role: "assistant",
+          text: "I have your **Batch A Gandhinagar test calendar** and **3-page Syllabus & PYQ Tracker** loaded.
+
+Tell me whether today is a **Free Day**, an **Exam Day (2–5 PM)**, or a **Doubt Class Day (4–8 PM)**—or tell me what is breaking your focus—and I will build your exact **2:2:3 ratio** schedule (Notes : Paper Analysis : PYQs) with an instant **A4 Landscape PDF**."
+        }
+      ]
+    };
+
+    function loadLocalState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (VALID_MODELS.includes(parsed.model)) state.model = parsed.model;
+        if (typeof parsed.geminiKey === "string") state.geminiKey = parsed.geminiKey;
+        if (typeof parsed.stylusOnly === "boolean") state.stylusOnly = parsed.stylusOnly;
+        if (Array.isArray(parsed.strokesByPage)) state.strokesByPage = parsed.strokesByPage;
+        if (parsed.chapterOverrides && typeof parsed.chapterOverrides === "object") {
+          state.chapterOverrides = parsed.chapterOverrides;
+        }
+        if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+          state.messages = parsed.messages;
+        }
+      } catch (_) {}
+    }
+
+    let db = null;
+    let auth = null;
+
+    async function persistState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          model: state.model,
+          geminiKey: state.geminiKey,
+          stylusOnly: state.stylusOnly,
+          strokesByPage: state.strokesByPage,
+          chapterOverrides: state.chapterOverrides,
+          messages: state.messages.slice(-40)
+        }));
+      } catch (_) {}
+
+      if (db && state.user) {
+        try {
+          await setDoc(doc(db, "users", state.user.uid, "jee_mentor_state", "main"), {
+            model: state.model,
+            strokesByPage: JSON.stringify(state.strokesByPage),
+            chapterOverrides: state.chapterOverrides,
+            messages: state.messages.slice(-40),
+            updatedAt: Date.now()
+          }, { merge: true });
+        } catch (err) {
+          console.warn("Firestore sync deferred:", err);
+        }
+      }
+    }
+
+    // Countdown tag
+    function updateCountdown() {
+      const target = new Date("2027-01-20T09:00:00+05:30");
+      const now = new Date();
+      const days = Math.max(0, Math.ceil((target - now) / (1000 * 60 * 60 * 24)));
+      document.getElementById("countdownTag").textContent = `${days}d to 20 Jan 2027`;
+    }
+
+    // Compute live tracker stats for AI brain & subbar
+    function getTrackerStats() {
+      let total = 0, notesDone = 0, pyqDone = 0;
+      const pendingHighWt = [];
+      for (const page of SYLLABUS_PAGES) {
+        for (const grp of page.groups) {
+          for (const row of grp.rows) {
+            total++;
+            const ov = state.chapterOverrides[row.id] || {};
+            const hasNotes = ov.notes !== undefined ? ov.notes : row.notes;
+            const pyqVal = ov.pyq !== undefined ? ov.pyq : row.pyq;
+            if (hasNotes) notesDone++;
+            if (pyqVal && pyqVal.trim()) pyqDone++;
+            if ((!hasNotes || !pyqVal) && row.wt.includes("1.")) {
+              pendingHighWt.push(`${row.name} (${page.subject}, ${row.wt}, notes:${hasNotes ? "done" : "pending"}, pyq:${pyqVal || "pending"})`);
+            }
+          }
+        }
+      }
+      return { total, notesDone, pyqDone, pendingHighWt: pendingHighWt.slice(0, 14) };
+    }
+
+    function updateProgressSummaryBar() {
+      const s = getTrackerStats();
+      document.getElementById("progressSummaryBar").textContent =
+        `Tracker: ${s.notesDone}/${s.total} Notes · ${s.pyqDone}/${s.total} PYQs · Ratio Target 2:2:3`;
+    }
+
+    // Markdown + Math Parser
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderMarkdown(rawText) {
+      let text = String(rawText || "").replace(/
+/g, "
+");
+      const codeBlocks = [];
+      text = text.replace(/```([\w-]*)
+([\s\S]*?)```/g, (_, lang, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<pre><code>${escapeHtml(code.trimEnd())}</code></pre>`);
+        return `@@CODEBLOCK_${idx}@@`;
+      });
+
+      const lines = text.split("
+");
+      const out = [];
+      let inUl = false;
+      let inOl = false;
+      let tableRows = [];
+
+      const closeLists = () => {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        if (inOl) { out.push("</ol>"); inOl = false; }
+      };
+
+      const flushTable = () => {
+        if (tableRows.length === 0) return;
+        let html = "<table><thead><tr>";
+        const headers = tableRows[0];
+        headers.forEach(h => { html += `<th>${formatInline(h)}</th>`; });
+        html += "</tr></thead><tbody>";
+        for (let i = 1; i < tableRows.length; i++) {
+          if (tableRows[i].every(c => /^[-:\s]+$/.test(c))) continue;
+          html += "<tr>";
+          tableRows[i].forEach(c => { html += `<td>${formatInline(c)}</td>`; });
+          html += "</tr>";
+        }
+        html += "</tbody></table>";
+        out.push(html);
+        tableRows = [];
+      };
+
+      function formatInline(s) {
+        let h = escapeHtml(s);
+        h = h.replace(/`([^`]+)`/g, "<code>$1</code>");
+        h = h.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
+        h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        h = h.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+        h = h.replace(/\$\$([^$]+)\$\$/g, "<code>$1</code>");
+        h = h.replace(/\$([^$]+)\$/g, "<code>$1</code>");
+        return h;
+      }
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+          closeLists();
+          const cells = trimmed.slice(1, -1).split("|").map(c => c.trim());
+          tableRows.push(cells);
+          continue;
+        } else {
+          flushTable();
+        }
+
+        if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) {
+          closeLists();
+          out.push(trimmed);
+          continue;
+        }
+
+        const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+        if (headingMatch) {
+          closeLists();
+          const lvl = Math.min(4, Math.max(2, headingMatch[1].length));
+          out.push(`<h${lvl}>${formatInline(headingMatch[2])}</h${lvl}>`);
+          continue;
+        }
+
+        if (trimmed.startsWith("> ")) {
+          closeLists();
+          out.push(`<blockquote>${formatInline(trimmed.slice(2))}</blockquote>`);
+          continue;
+        }
+
+        const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+        if (ulMatch) {
+          if (inOl) { out.push("</ol>"); inOl = false; }
+          if (!inUl) { out.push("<ul>"); inUl = true; }
+          out.push(`<li>${formatInline(ulMatch[1])}</li>`);
+          continue;
+        }
+
+        const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+        if (olMatch) {
+          if (inUl) { out.push("</ul>"); inUl = false; }
+          if (!inOl) { out.push("<ol>"); inOl = true; }
+          out.push(`<li>${formatInline(olMatch[1])}</li>`);
+          continue;
+        }
+
+        closeLists();
+        if (trimmed === "") {
+          continue;
+        }
+        out.push(`<p>${formatInline(trimmed)}</p>`);
+      }
+
+      closeLists();
+      flushTable();
+
+      let finalHtml = out.join("
+");
+      codeBlocks.forEach((blk, i) => {
+        finalHtml = finalHtml.replace(`@@CODEBLOCK_${i}@@`, blk);
+      });
+      return finalHtml;
+    }
+
+    // Single-page A4 Landscape PDF Generator from AI JSON Timetable
+    function generateTimetablePdf(tt) {
+      const { jsPDF } = window.jspdf;
+      const docPdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+
+      docPdf.setFillColor(24, 24, 27);
+      docPdf.rect(0, 0, 297, 22, "F");
+      docPdf.setTextColor(255, 255, 255);
+      docPdf.setFont("helvetica", "bold");
+      docPdf.setFontSize(14);
+      docPdf.text(tt.title || "JEE Main 2027 — Daily 2:2:3 Execution Plan", 12, 10);
+
+      docPdf.setFont("helvetica", "normal");
+      docPdf.setFontSize(9);
+      docPdf.text(
+        `${tt.dateLabel || new Date().toDateString()}  |  Mode: ${tt.dayType || "Custom"}  |  Ratio Target: Notes (2) : Analysis (2) : PYQs (3)`,
+        12,
+        17
+      );
+
+      const rows = (tt.slots || []).map(s => [
+        s.time || "",
+        s.category || "",
+        s.task || "",
+        s.target || ""
+      ]);
+
+      docPdf.autoTable({
+        startY: 26,
+        margin: { left: 12, right: 12, bottom: 18 },
+        head: [["Time Window", "Block Type", "Exact Action & Chapter", "Target / Rule"]],
+        body: rows,
+        theme: "grid",
+        styles: {
+          font: "helvetica",
+          fontSize: 8.5,
+          cellPadding: 2.6,
+          lineColor: [212, 212, 216],
+          lineWidth: 0.2,
+          textColor: [24, 24, 27]
+        },
+        headStyles: {
+          fillColor: [39, 39, 42],
+          textColor: [255, 255, 255],
+          fontStyle: "bold"
+        },
+        columnStyles: {
+          0: { cellWidth: 38, fontStyle: "bold" },
+          1: { cellWidth: 34 },
+          2: { cellWidth: 125 },
+          3: { cellWidth: 76 }
+        },
+        didParseCell: (data) => {
+          if (data.section === "body" && data.column.index === 1) {
+            const val = String(data.cell.raw || "").toLowerCase();
+            if (val.includes("note")) data.cell.styles.fillColor = [239, 246, 255];
+            else if (val.includes("pyq") || val.includes("question")) data.cell.styles.fillColor = [236, 253, 245];
+            else if (val.includes("analysis")) data.cell.styles.fillColor = [254, 243, 199];
+            else if (val.includes("exam") || val.includes("class")) data.cell.styles.fillColor = [254, 226, 226];
+          }
+        }
+      });
+
+      const finalY = Math.min(196, (docPdf.lastAutoTable?.finalY || 175) + 6);
+      docPdf.setFontSize(8.5);
+      docPdf.setTextColor(82, 82, 91);
+      docPdf.text(`Coach Rule: ${tt.coachNote || "No passive reading. Timed PYQ sets only. Log every error before 2:30 AM sleep."}`, 12, finalY);
+
+      docPdf.save(`JEE_2027_Timetable_${new Date().toISOString().slice(0, 10)}.pdf`);
+    }
+
+    // Chat rendering + automatic scroll to bottom
+    const chatMessagesEl = document.getElementById("chatMessages");
+
+    function scrollChatToBottom() {
+      requestAnimationFrame(() => {
+        chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+      });
+    }
+
+    const chatObserver = new MutationObserver(() => scrollChatToBottom());
+    chatObserver.observe(chatMessagesEl, { childList: true, subtree: true });
+
+    function renderChat() {
+      chatMessagesEl.innerHTML = "";
+      state.messages.forEach((m) => {
+        const div = document.createElement("div");
+        div.className = `msg ${m.role}`;
+        if (m.role === "user") {
+          div.textContent = m.text;
+        } else {
+          div.innerHTML = renderMarkdown(m.text);
+          if (m.timetable && Array.isArray(m.timetable.slots)) {
+            const card = document.createElement("div");
+            card.className = "tt-card";
+            card.innerHTML = `
+              <div class="tt-card-head">
+                <span class="tt-card-title">${escapeHtml(m.timetable.title || "Daily 2:2:3 Timetable")} (${escapeHtml(m.timetable.dayType || "")})</span>
+                <button type="button" class="tt-pdf-btn">Download A4 Landscape PDF</button>
+              </div>
+              <div style="font-size:0.78rem;color:var(--text-secondary);">
+                ${m.timetable.slots.length} scheduled blocks · Click to export horizontal A4 sheet
+              </div>
+            `;
+            card.querySelector(".tt-pdf-btn").addEventListener("click", () => generateTimetablePdf(m.timetable));
+            div.appendChild(card);
+          }
+        }
+        chatMessagesEl.appendChild(div);
+      });
+      scrollChatToBottom();
+    }
+
+    function extractTimetableJson(text) {
+      const match = text.match(/```json\s*([\s\S]*?)```/i);
+      if (!match) return { cleanText: text, timetable: null };
+      try {
+        const parsed = JSON.parse(match[1].trim());
+        const tt = parsed.timetable || (Array.isArray(parsed.slots) ? parsed : null);
+        const cleanText = text.replace(match[0], "").trim();
+        return { cleanText, timetable: tt };
+      } catch (_) {
+        return { cleanText: text, timetable: null };
+      }
+    }
+
+    async function callGeminiMentor(userPrompt) {
+      const stats = getTrackerStats();
+      const todayStr = new Date().toLocaleDateString("en-IN", {
+        weekday: "long", year: "numeric", month: "short", day: "numeric"
+      });
+
+      const systemInstruction = `You are Yorik's strict, grounded, high-accountability JEE Main 2027 & Class 12 Boards Study Companion.
+Today's date: ${todayStr}. JEE Main target: January 20, 2027.
+Sleep routine: Sleeps at 3:00 AM, wakes at 9:00 AM.
+Core daily work ratio: 2 : 2 : 3 (Notes Revision : Paper Analysis : Question Solving/PYQs, where Question Solving gets the largest 3-part share).
+Three day modes:
+1. Full Free Day (~13.5h net study)
+2. Exam Day (2:00 PM - 5:00 PM exam; MUST include a 5:00 PM - 6:30 PM decompression & light snack break so post-exam exhaustion doesn't ruin the night)
+3. Doubt Class Day (4:00 PM - 8:00 PM coaching)
+
+Current Syllabus & PYQ Tracker Snapshot:
+- Notes completed: ${stats.notesDone}/${stats.total} chapters
+- 2024/2025 PYQs completed: ${stats.pyqDone}/${stats.total} chapters
+- High-weightage pending chapters: ${stats.pendingHighWt.join("; ")}
+
+Coaching Test Calendar:
+${BATCH_A_PLANNER}
+
+Rules:
+- Be direct, practical, and firm—call out procrastination, passive reading, or unfocused drifting without sugarcoating, and give concrete 45-minute sprint blocks when he feels unfocused.
+- Whenever the user asks for a timetable, daily plan, or schedule for today/tomorrow, include a fenced \`\`\`json code block at the end of your reply with this exact schema so the app renders an A4 Landscape PDF button:
+\`\`\`json
+{
+  "title": "JEE 2027 Daily Sprint Plan",
+  "dateLabel": "${todayStr}",
+  "dayType": "Free Day | Exam Day (2-5 PM) | Doubt Class (4-8 PM)",
+  "coachNote": "One crisp strict rule for today",
+  "slots": [
+    { "time": "09:30 - 12:30", "category": "Notes Revision", "task": "Specific chapter + active recall", "target": "Target outcome" }
+  ]
+}
+\`\`\`
+- Keep all slot descriptions concise so the entire table fits cleanly on a single horizontal A4 landscape page.`;
+
+      const contents = state.messages.slice(-10).map(m => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.text }]
+      }));
+      contents.push({ role: "user", parts: [{ text: userPrompt }] });
+
+      const modelsToTry = [
+        state.model,
+        ...VALID_MODELS.filter(m => m !== state.model)
+      ];
+
+      const apiKey = (state.geminiKey || "").trim();
+      let lastErr = null;
+
+      for (const modelName of modelsToTry) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent${apiKey ? `?key=${encodeURIComponent(apiKey)}` : ""}`;
+        const body = {
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents
+        };
+        // Omit custom sampling params for 3.5-flash-lite as recommended
+        if (modelName !== "gemini-3.5-flash-lite") {
+          body.generationConfig = { temperature: 0.6 };
+        }
+
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
+          });
+          if (!res.ok) {
+            const errTxt = await res.text();
+            lastErr = `Model ${modelName} HTTP ${res.status}: ${errTxt.slice(0, 140)}`;
+            continue;
+          }
+          const data = await res.json();
+          const replyText = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join("") || "";
+          if (replyText) return replyText;
+        } catch (err) {
+          lastErr = err.message;
+        }
+      }
+      throw new Error(lastErr || "Unable to reach Gemini endpoint. Open Settings (top right) and verify your Gemini API key.");
+    }
+
+    async function handleSendPrompt(promptText) {
+      const text = promptText.trim();
+      if (!text) return;
+
+      state.messages.push({ role: "user", text });
+      renderChat();
+
+      const typingDiv = document.createElement("div");
+      typingDiv.className = "msg assistant";
+      typingDiv.textContent = "Thinking...";
+      chatMessagesEl.appendChild(typingDiv);
+      scrollChatToBottom();
+
+      const sendBtn = document.getElementById("sendBtn");
+      sendBtn.disabled = true;
+
+      try {
+        const rawReply = await callGeminiMentor(text);
+        const { cleanText, timetable } = extractTimetableJson(rawReply);
+        state.messages.push({ role: "assistant", text: cleanText || rawReply, timetable });
+      } catch (err) {
+        state.messages.push({
+          role: "assistant",
+          text: `**Connection Notice:** ${err.message}
+
+If you are running this static file on Render or outside the preview, click the **status pill in the top-right corner** and paste your Gemini API key.`
+        });
+      } finally {
+        sendBtn.disabled = false;
+        renderChat();
+        await persistState();
+      }
+    }
+
+    // Stylus-Only Vector Canvas Tracker
+    const inkCanvas = document.getElementById("inkCanvas");
+    const inkCtx = inkCanvas.getContext("2d");
+    let isDrawing = false;
+    let currentStroke = null;
+    let selectedIndices = [];
+    let dragLast = null;
+
+    function renderSyllabusSheet() {
+      const page = SYLLABUS_PAGES[state.activePage];
+      const sheet = document.getElementById("syllabusSheet");
+      let html = `
+        <div class="sheet-header">
+          <h2>${page.subject} — JEE Main 2027 Syllabus &amp; PYQ Tracker</h2>
+          <span>${page.subtitle}</span>
+        </div>
+        <table class="syl-table">
+          <thead>
+            <tr>
+              <th>Chapter Name</th>
+              <th style="width:105px;">2027 Exp. Wt.</th>
+              <th class="chk-cell">Notes</th>
+              <th class="chk-cell">Flashcards</th>
+              <th class="pyq-cell">Oldest PYQ</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      for (const grp of page.groups) {
+        html += `<tr class="syl-group-row"><td colspan="5">${grp.title}</td></tr>`;
+        for (const r of grp.rows) {
+          const ov = state.chapterOverrides[r.id] || {};
+          const notes = ov.notes !== undefined ? ov.notes : r.notes;
+          const fc = ov.fc !== undefined ? ov.fc : r.fc;
+          const pyq = ov.pyq !== undefined ? ov.pyq : r.pyq;
+          html += `
+            <tr>
+              <td>${r.name}</td>
+              <td>${r.wt}</td>
+              <td class="chk-cell">${notes ? "✓" : "☐"}</td>
+              <td class="chk-cell">${fc ? "✓" : "☐"}</td>
+              <td class="pyq-cell">${pyq || "—"}</td>
+            </tr>
+          `;
+        }
+      }
+      html += `</tbody></table>`;
+      sheet.innerHTML = html;
+      requestAnimationFrame(resizeInkCanvas);
+    }
+
+    function resizeInkCanvas() {
+      const stage = document.getElementById("pageStage");
+      const w = stage.clientWidth;
+      const h = stage.clientHeight;
+      if (!w || !h) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      inkCanvas.width = Math.round(w * dpr);
+      inkCanvas.height = Math.round(h * dpr);
+      redrawInk();
+    }
+
+    function redrawInk() {
+      const stage = document.getElementById("pageStage");
+      const w = stage.clientWidth;
+      const h = stage.clientHeight;
+      const dpr = inkCanvas.width / Math.max(1, w);
+      inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      inkCtx.clearRect(0, 0, w, h);
+
+      const strokes = state.strokesByPage[state.activePage] || [];
+      const drawStroke = (s, isSelected = false) => {
+        if (!s.points || s.points.length === 0) return;
+        inkCtx.save();
+        inkCtx.lineCap = "round";
+        inkCtx.lineJoin = "round";
+        inkCtx.strokeStyle = isSelected ? "#2563eb" : (s.color || "#18181b");
+        inkCtx.lineWidth = s.width || 2.4;
+        inkCtx.beginPath();
+        inkCtx.moveTo(s.points[0].x * w, s.points[0].y * h);
+        for (let i = 1; i < s.points.length; i++) {
+          inkCtx.lineTo(s.points[i].x * w, s.points[i].y * h);
+        }
+        inkCtx.stroke();
+        inkCtx.restore();
+      };
+
+      strokes.forEach((s, idx) => drawStroke(s, selectedIndices.includes(idx)));
+      if (currentStroke) drawStroke(currentStroke, false);
+    }
+
+    function getNormPt(e) {
+      const rect = inkCanvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+      };
+    }
+
+    // Spatial sync: strokes drawn over Notes / Flashcards / Oldest PYQ columns update AI tracker memory
+    function syncSpatialStrokeToProgress(stroke) {
+      if (!stroke || stroke.points.length < 2) return;
+      const page = SYLLABUS_PAGES[state.activePage];
+      const avgX = stroke.points.reduce((acc, p) => acc + p.x, 0) / stroke.points.length;
+      const avgY = stroke.points.reduce((acc, p) => acc + p.y, 0) / stroke.points.length;
+
+      const allRows = page.groups.flatMap(g => g.rows);
+      const headerRatio = 0.08;
+      if (avgY < headerRatio) return;
+      const rowIdx = Math.min(
+        allRows.length - 1,
+        Math.max(0, Math.floor(((avgY - headerRatio) / (1 - headerRatio)) * allRows.length))
+      );
+      const targetRow = allRows[rowIdx];
+      if (!targetRow) return;
+
+      const ov = state.chapterOverrides[targetRow.id] || {};
+      if (avgX >= 0.72 && avgX < 0.81) {
+        ov.notes = true;
+      } else if (avgX >= 0.81 && avgX < 0.90) {
+        ov.fc = true;
+      } else if (avgX >= 0.90) {
+        ov.pyq = "2024-25";
+      }
+      state.chapterOverrides[targetRow.id] = ov;
+      updateProgressSummaryBar();
+    }
+
+    inkCanvas.addEventListener("pointerdown", (e) => {
+      // Enforce Stylus-Only editing when enabled (finger touch scrolls page naturally)
+      if (state.stylusOnly && e.pointerType !== "pen") return;
+
+      e.preventDefault();
+      inkCanvas.setPointerCapture(e.pointerId);
+      const pt = getNormPt(e);
+      const strokes = state.strokesByPage[state.activePage];
+
+      if (state.tool === "eraser") {
+        isDrawing = true;
+        eraseNear(pt);
+        return;
+      }
+
+      if (state.tool === "select") {
+        isDrawing = true;
+        const hit = strokes.findIndex(s =>
+          s.points.some(p => Math.hypot(p.x - pt.x, p.y - pt.y) < 0.025)
+        );
+        if (hit !== -1) {
+          selectedIndices = [hit];
+          dragLast = pt;
+        } else {
+          selectedIndices = [];
+          dragLast = null;
+        }
+        redrawInk();
+        return;
+      }
+
+      isDrawing = true;
+      currentStroke = {
+        color: state.color,
+        width: 2.3,
+        points: [pt]
+      };
+      redrawInk();
+    });
+
+    inkCanvas.addEventListener("pointermove", (e) => {
+      if (!isDrawing) return;
+      if (state.stylusOnly && e.pointerType !== "pen") return;
+      e.preventDefault();
+      const pt = getNormPt(e);
+
+      if (state.tool === "eraser") {
+        eraseNear(pt);
+        return;
+      }
+
+      if (state.tool === "select" && selectedIndices.length > 0 && dragLast) {
+        const dx = pt.x - dragLast.x;
+        const dy = pt.y - dragLast.y;
+        const strokes = state.strokesByPage[state.activePage];
+        for (const idx of selectedIndices) {
+          for (const p of strokes[idx].points) {
+            p.x += dx;
+            p.y += dy;
+          }
+        }
+        dragLast = pt;
+        redrawInk();
+        return;
+      }
+
+      if (currentStroke) {
+        currentStroke.points.push(pt);
+        redrawInk();
+      }
+    });
+
+    inkCanvas.addEventListener("pointerup", async (e) => {
+      if (!isDrawing) return;
+      isDrawing = false;
+      if (currentStroke) {
+        state.strokesByPage[state.activePage].push(currentStroke);
+        syncSpatialStrokeToProgress(currentStroke);
+        currentStroke = null;
+        redrawInk();
+      }
+      await persistState();
+    });
+
+    function eraseNear(pt) {
+      const strokes = state.strokesByPage[state.activePage];
+      const before = strokes.length;
+      state.strokesByPage[state.activePage] = strokes.filter(
+        s => !s.points.some(p => Math.hypot(p.x - pt.x, p.y - pt.y) < 0.022)
+      );
+      if (state.strokesByPage[state.activePage].length !== before) {
+        selectedIndices = [];
+        redrawInk();
+      }
+    }
+
+    // One-Time Persistent Firebase Sign-In & Real-Time Cloud Load
+    async function initFirebase() {
+      const dot = document.getElementById("syncDot");
+      const label = document.getElementById("syncLabel");
+      const authBox = document.getElementById("authStatusBox");
+      const formFields = document.getElementById("authFormFields");
+      const signedInActions = document.getElementById("signedInActions");
+
+      try {
+        const app = initializeApp(FIREBASE_CONFIG);
+        auth = getAuth(app);
+        db = getFirestore(app);
+        await setPersistence(auth, browserLocalPersistence);
+
+        onAuthStateChanged(auth, async (user) => {
+          state.user = user;
+          if (user) {
+            const displayId = user.email || user.displayName || user.uid.slice(0, 8);
+            dot.className = "status-dot online";
+            label.textContent = displayId;
+            authBox.innerHTML = `Signed in permanently as <strong>${escapeHtml(displayId)}</strong> (Project: <code>jee-cards</code>)`;
+            formFields.classList.add("hidden");
+            signedInActions.classList.remove("hidden");
+
+            try {
+              const snap = await getDoc(doc(db, "users", user.uid, "jee_mentor_state", "main"));
+              if (snap.exists()) {
+                const cloud = snap.data();
+                if (cloud.strokesByPage) state.strokesByPage = JSON.parse(cloud.strokesByPage);
+                if (cloud.chapterOverrides) state.chapterOverrides = cloud.chapterOverrides;
+                if (Array.isArray(cloud.messages) && cloud.messages.length > 0) state.messages = cloud.messages;
+                renderChat();
+                updateProgressSummaryBar();
+                if (state.activeTab === "tracker") renderSyllabusSheet();
+              }
+            } catch (syncErr) {
+              console.warn("Initial cloud pull:", syncErr);
+            }
+          } else {
+            dot.className = "status-dot";
+            label.textContent = "Sign In (Sync)";
+            authBox.textContent = "Not signed in. Sign in once below to sync your progress & chat across devices.";
+            formFields.classList.remove("hidden");
+            signedInActions.classList.add("hidden");
+          }
+        });
+      } catch (err) {
+        dot.className = "status-dot error";
+        label.textContent = "Offline Mode";
+        authBox.textContent = `Firebase init note: ${err.message}`;
+      }
+    }
+
+    // Bind UI Events
+    function bindEvents() {
+      const navCoachBtn = document.getElementById("navCoachBtn");
+      const navTrackerBtn = document.getElementById("navTrackerBtn");
+      const coachView = document.getElementById("coachView");
+      const trackerView = document.getElementById("trackerView");
+
+      navCoachBtn.addEventListener("click", () => {
+        state.activeTab = "coach";
+        navCoachBtn.classList.add("active");
+        navTrackerBtn.classList.remove("active");
+        coachView.classList.remove("hidden");
+        trackerView.classList.add("hidden");
+        scrollChatToBottom();
+      });
+
+      navTrackerBtn.addEventListener("click", () => {
+        state.activeTab = "tracker";
+        navTrackerBtn.classList.add("active");
+        navCoachBtn.classList.remove("active");
+        trackerView.classList.remove("hidden");
+        coachView.classList.add("hidden");
+        renderSyllabusSheet();
+      });
+
+      document.querySelectorAll(".quick-chip").forEach(btn => {
+        btn.addEventListener("click", () => handleSendPrompt(btn.dataset.prompt));
+      });
+
+      const chatForm = document.getElementById("chatForm");
+      const chatInput = document.getElementById("chatInput");
+      chatForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = chatInput.value;
+        chatInput.value = "";
+        handleSendPrompt(val);
+      });
+
+      chatInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          chatForm.dispatchEvent(new Event("submit"));
+        }
+      });
+
+      // Tracker toolbar
+      document.querySelectorAll("[data-page]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-page]").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.activePage = Number(btn.dataset.page);
+          selectedIndices = [];
+          renderSyllabusSheet();
+        });
+      });
+
+      document.querySelectorAll("[data-tool]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-tool]").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.tool = btn.dataset.tool;
+          selectedIndices = [];
+          redrawInk();
+        });
+      });
+
+      document.querySelectorAll(".swatch").forEach(sw => {
+        sw.addEventListener("click", () => {
+          document.querySelectorAll(".swatch").forEach(s => s.classList.remove("active"));
+          sw.classList.add("active");
+          state.color = sw.dataset.color;
+        });
+      });
+
+      const stylusLockBtn = document.getElementById("stylusLockBtn");
+      const syncStylusBtnUI = () => {
+        stylusLockBtn.textContent = state.stylusOnly ? "Stylus Only: ON" : "Stylus + Touch";
+        stylusLockBtn.classList.toggle("active", state.stylusOnly);
+        inkCanvas.style.touchAction = state.stylusOnly ? "pan-y" : "none";
+      };
+      syncStylusBtnUI();
+
+      stylusLockBtn.addEventListener("click", async () => {
+        state.stylusOnly = !state.stylusOnly;
+        syncStylusBtnUI();
+        await persistState();
+      });
+
+      document.getElementById("undoStrokeBtn").addEventListener("click", async () => {
+        state.strokesByPage[state.activePage].pop();
+        selectedIndices = [];
+        redrawInk();
+        await persistState();
+      });
+
+      document.getElementById("clearPageBtn").addEventListener("click", async () => {
+        state.strokesByPage[state.activePage] = [];
+        selectedIndices = [];
+        redrawInk();
+        await persistState();
+      });
+
+      // Settings Modal
+      const settingsModal = document.getElementById("settingsModal");
+      const modelSelect = document.getElementById("modelSelect");
+      const geminiKeyInput = document.getElementById("geminiKeyInput");
+
+      document.getElementById("openSettingsBtn").addEventListener("click", () => {
+        modelSelect.value = state.model;
+        geminiKeyInput.value = state.geminiKey;
+        settingsModal.classList.remove("hidden");
+      });
+
+      settingsModal.addEventListener("click", (e) => {
+        if (e.target === settingsModal) settingsModal.classList.add("hidden");
+      });
+
+      document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+        state.model = modelSelect.value;
+        state.geminiKey = geminiKeyInput.value.trim();
+        await persistState();
+        settingsModal.classList.add("hidden");
+      });
+
+      document.getElementById("clearChatBtn").addEventListener("click", async () => {
+        state.messages = [state.messages[0]];
+        renderChat();
+        await persistState();
+        settingsModal.classList.add("hidden");
+      });
+
+      // Auth Buttons
+      document.getElementById("emailSignInBtn").addEventListener("click", async () => {
+        const email = document.getElementById("authEmailInput").value.trim();
+        const pass = document.getElementById("authPassInput").value;
+        if (!email || !pass) return alert("Enter email and password.");
+        try {
+          await signInWithEmailAndPassword(auth, email, pass);
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+
+      document.getElementById("emailSignUpBtn").addEventListener("click", async () => {
+        const email = document.getElementById("authEmailInput").value.trim();
+        const pass = document.getElementById("authPassInput").value;
+        if (!email || pass.length < 6) return alert("Enter a valid email and at least 6-character password.");
+        try {
+          await createUserWithEmailAndPassword(auth, email, pass);
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+
+      document.getElementById("googleSignInBtn").addEventListener("click", async () => {
+        try {
+          await signInWithPopup(auth, new GoogleAuthProvider());
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+
+      document.getElementById("signOutBtn").addEventListener("click", async () => {
+        try {
+          await signOut(auth);
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (state.activeTab === "tracker") resizeInkCanvas();
+      });
+    }
+
+    loadLocalState();
+    updateCountdown();
+    updateProgressSummaryBar();
+    renderChat();
+    bindEvents();
+    initFirebase();
+  </script>
+</body>
+</html>
