@@ -14,9 +14,26 @@ import {
   getFirestore,
   doc,
   getDoc,
-  setDoc
+  setDoc,
+  deleteDoc,
+  collection,
+  getDocs,
+  query,
+  orderBy
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { SYLLABUS_PAGES, BATCH_A_PLANNER } from "./tracker.js";
+import {
+  SYLLABUS_PAGES,
+  BATCH_A_PLANNER,
+  getNormalizedTrackerData,
+  formatTrackerForAI,
+  mergeChapterOverrides
+} from "./tracker.js";
+import {
+  extractTimetableJson,
+  createTimetableRecord,
+  filterAndSearchTimetables,
+  normalizeDayMode
+} from "./timetable-utils.js";
 import { generateTimetablePdf } from "./pdf-export.js";
 
 const FIREBASE_CONFIG = {
@@ -29,7 +46,7 @@ const FIREBASE_CONFIG = {
   measurementId: "G-SBLMCEGJJP"
 };
 
-const STORAGE_KEY = "jee_2027_mentor_v6";
+const STORAGE_PREFIX = "jee_2027_mentor_v6";
 const VALID_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-3.6-flash",
@@ -39,61 +56,253 @@ const VALID_MODELS = [
   "gemini-4-neon"
 ];
 
+const INITIAL_WELCOME_MESSAGE = {
+  role: "assistant",
+  text: "Your **Batch A Gandhinagar test calendar** and **77-chapter Syllabus & PYQ Tracker** are connected.\n\nState your day mode (**Free Day**, **Exam Day 2–5 PM**, or **Doubt Class Day 4–8 PM**) or report your actual output. I will audit your live tracker data, call out pending high-weightage chapters, and build a measurable **2:2:3** execution plan (Notes : Analysis : PYQs) saved directly to **My Library**."
+};
+
 const state = {
   activeTab: "coach",
   activePage: 0,
+  trackerSearch: "",
+  trackerStatusFilter: "all",
+  librarySearch: "",
+  libraryDayFilter: "All",
+  previewTimetableId: null,
+  libraryLoading: false,
   model: "gemini-3.5-flash-lite",
   geminiKey: "",
   user: null,
   chapterOverrides: {},
-  messages: [
-    {
-      role: "assistant",
-      text: "I have your **Batch A Gandhinagar test calendar** and **3-page Syllabus & PYQ Form** loaded.\n\nTell me whether today is a **Free Day**, an **Exam Day (2–5 PM)**, or a **Doubt Class Day (4–8 PM)**—or tell me what is breaking your focus—and I will build your exact **2:2:3 ratio** schedule (Notes : Paper Analysis : PYQs) with an instant **A4 Landscape PDF**."
-    }
-  ]
+  messages: [{ ...INITIAL_WELCOME_MESSAGE }],
+  messagesUpdatedAt: 0,
+  library: [],
+  pendingLibraryDeletes: [],
+  pendingSync: false,
+  syncStatus: "local", // 'local' | 'loading' | 'saving' | 'synced' | 'offline' | 'error'
+  lastSyncError: "",
+  lastSyncedAt: 0
 };
 
-function loadLocalState() {
+let db = null;
+let auth = null;
+let pyqPersistTimer = null;
+
+function getStorageKey(uid = null) {
+  return uid ? `${STORAGE_PREFIX}_uid_${uid}` : `${STORAGE_PREFIX}_guest`;
+}
+
+function loadGlobalSettings() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(`${STORAGE_PREFIX}_settings`);
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (VALID_MODELS.includes(parsed.model)) state.model = parsed.model;
     if (typeof parsed.geminiKey === "string") state.geminiKey = parsed.geminiKey;
+  } catch (_) {}
+}
+
+function saveGlobalSettings() {
+  try {
+    localStorage.setItem(`${STORAGE_PREFIX}_settings`, JSON.stringify({
+      model: state.model,
+      geminiKey: state.geminiKey
+    }));
+  } catch (_) {}
+}
+
+function loadLocalState(uid = null) {
+  try {
+    const key = getStorageKey(uid);
+    // Fallback migration from legacy v6 key if guest key doesn't exist yet
+    const raw = localStorage.getItem(key) || (!uid ? localStorage.getItem(STORAGE_PREFIX) : null);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (VALID_MODELS.includes(parsed.model)) state.model = parsed.model;
+    if (typeof parsed.geminiKey === "string" && parsed.geminiKey) state.geminiKey = parsed.geminiKey;
     if (parsed.chapterOverrides && typeof parsed.chapterOverrides === "object") {
       state.chapterOverrides = parsed.chapterOverrides;
     }
     if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
       state.messages = parsed.messages;
     }
+    if (typeof parsed.messagesUpdatedAt === "number") {
+      state.messagesUpdatedAt = parsed.messagesUpdatedAt;
+    }
+    if (Array.isArray(parsed.library)) {
+      state.library = parsed.library;
+    }
+    if (Array.isArray(parsed.pendingLibraryDeletes)) {
+      state.pendingLibraryDeletes = parsed.pendingLibraryDeletes;
+    }
+    state.pendingSync = Boolean(parsed.pendingSync);
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveLocalState(uid = state.user?.uid || null) {
+  saveGlobalSettings();
+  try {
+    localStorage.setItem(getStorageKey(uid), JSON.stringify({
+      model: state.model,
+      chapterOverrides: state.chapterOverrides,
+      messages: state.messages.slice(-40),
+      messagesUpdatedAt: state.messagesUpdatedAt,
+      library: state.library.slice(0, 100),
+      pendingLibraryDeletes: state.pendingLibraryDeletes,
+      pendingSync: state.pendingSync,
+      updatedAt: Date.now()
+    }));
   } catch (_) {}
 }
 
-let db = null;
-let auth = null;
+function setSyncIndicator(status, errorMsg = "") {
+  state.syncStatus = status;
+  state.lastSyncError = errorMsg;
+
+  const dot = document.getElementById("syncDot");
+  const label = document.getElementById("syncLabel");
+  const dotMob = document.getElementById("syncDotMobile");
+  const labelMob = document.getElementById("syncLabelMobile");
+
+  const userTag = state.user
+    ? (state.user.email || state.user.displayName || state.user.uid.slice(0, 8))
+    : "";
+
+  let dotClass = "status-dot";
+  let text = "Local Mode";
+  let mobText = "Local";
+
+  if (status === "loading") {
+    dotClass = "status-dot saving";
+    text = "Syncing...";
+    mobText = "Syncing";
+  } else if (status === "saving") {
+    dotClass = "status-dot saving";
+    text = "Saving...";
+    mobText = "Saving";
+  } else if (status === "synced") {
+    dotClass = "status-dot online";
+    text = userTag ? `Synced · ${userTag}` : "Synced";
+    mobText = "Synced";
+  } else if (status === "offline") {
+    dotClass = "status-dot";
+    text = state.pendingSync ? "Offline · Pending sync" : "Offline · Saved locally";
+    mobText = "Offline";
+  } else if (status === "error") {
+    dotClass = "status-dot error";
+    text = "Sync Error";
+    mobText = "Error";
+  } else {
+    dotClass = "status-dot";
+    text = state.user ? `Local · ${userTag}` : "Local Mode";
+    mobText = "Local";
+  }
+
+  if (dot) dot.className = dotClass;
+  if (label) label.textContent = text;
+  if (dotMob) dotMob.className = dotClass;
+  if (labelMob) labelMob.textContent = mobText;
+}
 
 async function persistState() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      model: state.model,
-      geminiKey: state.geminiKey,
-      chapterOverrides: state.chapterOverrides,
-      messages: state.messages.slice(-40)
-    }));
-  } catch (_) {}
+  state.pendingSync = Boolean(state.user);
+  saveLocalState();
 
-  if (db && state.user) {
-    try {
-      await setDoc(doc(db, "users", state.user.uid, "jee_mentor_state", "main"), {
-        model: state.model,
-        chapterOverrides: state.chapterOverrides,
-        messages: state.messages.slice(-40),
-        updatedAt: Date.now()
-      }, { merge: true });
-    } catch (err) {
-      console.warn("Firestore sync deferred:", err);
+  if (!db || !state.user) {
+    setSyncIndicator(navigator.onLine ? "local" : "offline");
+    return;
+  }
+
+  if (!navigator.onLine) {
+    setSyncIndicator("offline");
+    return;
+  }
+
+  setSyncIndicator("saving");
+  try {
+    await setDoc(doc(db, "users", state.user.uid, "jee_mentor_state", "main"), {
+      model: state.model,
+      chapterOverrides: state.chapterOverrides,
+      messages: state.messages.slice(-40),
+      messagesUpdatedAt: state.messagesUpdatedAt,
+      updatedAt: Date.now()
+    }, { merge: true });
+
+    state.pendingSync = false;
+    state.lastSyncedAt = Date.now();
+    saveLocalState();
+    setSyncIndicator("synced");
+  } catch (err) {
+    console.warn("Firestore sync deferred:", err);
+    setSyncIndicator(navigator.onLine ? "error" : "offline", err.message);
+  }
+}
+
+async function syncTimetableToCloud(record) {
+  if (!db || !state.user || !navigator.onLine) return false;
+  try {
+    await setDoc(doc(db, "users", state.user.uid, "timetables", record.id), {
+      ...record,
+      syncedToCloud: true
+    });
+    record.syncedToCloud = true;
+    saveLocalState();
+    return true;
+  } catch (err) {
+    console.warn("Timetable cloud save deferred:", err);
+    return false;
+  }
+}
+
+async function deleteTimetableFromCloud(id) {
+  if (!db || !state.user || !navigator.onLine) {
+    if (state.user && !state.pendingLibraryDeletes.includes(id)) {
+      state.pendingLibraryDeletes.push(id);
+      saveLocalState();
     }
+    return false;
+  }
+  try {
+    await deleteDoc(doc(db, "users", state.user.uid, "timetables", id));
+    state.pendingLibraryDeletes = state.pendingLibraryDeletes.filter(x => x !== id);
+    saveLocalState();
+    return true;
+  } catch (err) {
+    console.warn("Timetable cloud delete deferred:", err);
+    if (!state.pendingLibraryDeletes.includes(id)) {
+      state.pendingLibraryDeletes.push(id);
+      saveLocalState();
+    }
+    return false;
+  }
+}
+
+async function syncPendingChanges() {
+  if (!db || !state.user || !navigator.onLine) return;
+  setSyncIndicator("saving");
+  try {
+    // 1. Flush pending deletes
+    for (const delId of [...state.pendingLibraryDeletes]) {
+      await deleteDoc(doc(db, "users", state.user.uid, "timetables", delId));
+      state.pendingLibraryDeletes = state.pendingLibraryDeletes.filter(x => x !== delId);
+    }
+    // 2. Flush unsynced local timetables
+    for (const item of state.library) {
+      if (!item.syncedToCloud) {
+        await setDoc(doc(db, "users", state.user.uid, "timetables", item.id), {
+          ...item,
+          syncedToCloud: true
+        });
+        item.syncedToCloud = true;
+      }
+    }
+    // 3. Flush main state
+    await persistState();
+  } catch (err) {
+    setSyncIndicator("error", err.message);
   }
 }
 
@@ -101,51 +310,44 @@ function updateCountdown() {
   const target = new Date("2027-01-20T09:00:00+05:30");
   const now = new Date();
   const days = Math.max(0, Math.ceil((target - now) / (1000 * 60 * 60 * 24)));
-  document.getElementById("countdownTag").textContent = `${days}d to 20 Jan 2027`;
+  const el = document.getElementById("countdownTag");
+  if (el) el.textContent = `${days}d to 20 Jan 2027`;
 }
 
-function getTrackerStats() {
-  let total = 0, notesDone = 0, fcDone = 0, pyqDone = 0;
-  const pendingHighWt = [];
-  const pyqProgressNotes = [];
+function updateAllStatsUI() {
+  const data = getNormalizedTrackerData(state.chapterOverrides);
+  const { overall } = data;
+  const pct = (n) => overall.total > 0 ? Math.round((n / overall.total) * 100) : 0;
 
-  for (const page of SYLLABUS_PAGES) {
-    for (const grp of page.groups) {
-      for (const row of grp.rows) {
-        total++;
-        const ov = state.chapterOverrides[row.id] || {};
-        const hasNotes = ov.notes !== undefined ? Boolean(ov.notes) : Boolean(row.notes);
-        const hasFc = ov.fc !== undefined ? Boolean(ov.fc) : Boolean(row.fc);
-        const pyqVal = ov.pyq !== undefined ? String(ov.pyq).trim() : String(row.pyq || "").trim();
-
-        if (hasNotes) notesDone++;
-        if (hasFc) fcDone++;
-        if (pyqVal) {
-          pyqDone++;
-          pyqProgressNotes.push(`${row.name} (${page.subject}): ${pyqVal}`);
-        }
-        if ((!hasNotes || !pyqVal) && row.wt.includes("1.")) {
-          pendingHighWt.push(
-            `${row.name} (${page.subject}, ${row.wt}, notes:${hasNotes ? "done" : "pending"}, fc:${hasFc ? "done" : "pending"}, pyq:${pyqVal || "pending"})`
-          );
-        }
-      }
-    }
+  const summaryBar = document.getElementById("progressSummaryBar");
+  if (summaryBar) {
+    summaryBar.textContent =
+      `Live Tracker: ${overall.notesDone}/${overall.total} Notes · ${overall.fcDone}/${overall.total} Cards · ${overall.pyqDone}/${overall.total} PYQs · ${overall.fullyCompleted} Complete`;
   }
-  return {
-    total,
-    notesDone,
-    fcDone,
-    pyqDone,
-    pendingHighWt: pendingHighWt.slice(0, 16),
-    pyqProgressNotes: pyqProgressNotes.slice(0, 20)
-  };
-}
 
-function updateProgressSummaryBar() {
-  const s = getTrackerStats();
-  document.getElementById("progressSummaryBar").textContent =
-    `Tracker: ${s.notesDone}/${s.total} Notes · ${s.fcDone}/${s.total} Cards · ${s.pyqDone}/${s.total} PYQs · Ratio 2:2:3`;
+  // Sidebar mini stats
+  const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  const setWidth = (id, w) => { const el = document.getElementById(id); if (el) el.style.width = `${w}%`; };
+
+  setText("sideNotesStat", `${overall.notesDone}/${overall.total}`);
+  setText("sideFcStat", `${overall.fcDone}/${overall.total}`);
+  setText("sidePyqStat", `${overall.pyqDone}/${overall.total}`);
+  setWidth("sideNotesBar", pct(overall.notesDone));
+  setWidth("sideFcBar", pct(overall.fcDone));
+  setWidth("sidePyqBar", pct(overall.pyqDone));
+
+  // Tracker dashboard cards
+  setText("statFullyDone", `${overall.fullyCompleted} / ${overall.total}`);
+  setText("statFullyPct", `${pct(overall.fullyCompleted)}% fully completed (${overall.partiallyCompleted} partial)`);
+  setText("statNotesDone", `${overall.notesDone} / ${overall.total}`);
+  setText("statFcDone", `${overall.fcDone} / ${overall.total}`);
+  setText("statPyqDone", `${overall.pyqDone} / ${overall.total}`);
+  setWidth("statNotesBar", pct(overall.notesDone));
+  setWidth("statFcBar", pct(overall.fcDone));
+  setWidth("statPyqBar", pct(overall.pyqDone));
+
+  // Library badge
+  setText("libraryCountBadge", String(state.library.length));
 }
 
 function escapeHtml(str) {
@@ -269,16 +471,21 @@ function renderMarkdown(rawText) {
 const chatMessagesEl = document.getElementById("chatMessages");
 
 function scrollChatToBottom() {
+  if (!chatMessagesEl) return;
   requestAnimationFrame(() => {
     chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
   });
 }
 
-const chatObserver = new MutationObserver(() => scrollChatToBottom());
-chatObserver.observe(chatMessagesEl, { childList: true, subtree: true });
+if (chatMessagesEl) {
+  const chatObserver = new MutationObserver(() => scrollChatToBottom());
+  chatObserver.observe(chatMessagesEl, { childList: true, subtree: true });
+}
 
 function renderChat() {
+  if (!chatMessagesEl) return;
   chatMessagesEl.innerHTML = "";
+
   state.messages.forEach((m) => {
     const div = document.createElement("div");
     div.className = `msg ${m.role}`;
@@ -289,16 +496,31 @@ function renderChat() {
       if (m.timetable && Array.isArray(m.timetable.slots)) {
         const card = document.createElement("div");
         card.className = "tt-card";
+        const savedRecord = m.savedTimetableId
+          ? state.library.find(x => x.id === m.savedTimetableId)
+          : null;
+
         card.innerHTML = `
           <div class="tt-card-head">
-            <span class="tt-card-title">${escapeHtml(m.timetable.title || "Daily 2:2:3 Timetable")} (${escapeHtml(m.timetable.dayType || "")})</span>
-            <button type="button" class="tt-pdf-btn">Download A4 Landscape PDF</button>
+            <span class="tt-card-title">${escapeHtml(m.timetable.title || "Daily 2:2:3 Timetable")}</span>
+            <div class="tt-card-actions">
+              ${savedRecord ? `<button type="button" class="tt-preview-btn">Open Preview</button>` : ""}
+              <button type="button" class="tt-pdf-btn">Download A4 PDF</button>
+            </div>
           </div>
-          <div style="font-size:0.78rem;color:var(--text-secondary);">
-            ${m.timetable.slots.length} scheduled blocks · Click to export horizontal A4 sheet
+          <div class="tt-card-meta">
+            <span>${escapeHtml(m.timetable.dayMode || m.timetable.dayType || "")} · ${m.timetable.slots.length} blocks</span>
+            ${savedRecord ? `<span class="tt-saved-tag">Saved in My Library</span>` : ""}
           </div>
         `;
         card.querySelector(".tt-pdf-btn").addEventListener("click", () => generateTimetablePdf(m.timetable));
+        const previewBtn = card.querySelector(".tt-preview-btn");
+        if (previewBtn && savedRecord) {
+          previewBtn.addEventListener("click", () => {
+            switchTab("library");
+            openTimetablePreview(savedRecord.id);
+          });
+        }
         div.appendChild(card);
       }
     }
@@ -307,59 +529,91 @@ function renderChat() {
   scrollChatToBottom();
 }
 
-function extractTimetableJson(text) {
-  const match = text.match(/```json\s*([\s\S]*?)```/i);
-  if (!match) return { cleanText: text, timetable: null };
-  try {
-    const parsed = JSON.parse(match[1].trim());
-    const tt = parsed.timetable || (Array.isArray(parsed.slots) ? parsed : null);
-    const cleanText = text.replace(match[0], "").trim();
-    return { cleanText, timetable: tt };
-  } catch (_) {
-    return { cleanText: text, timetable: null };
+async function saveGeneratedTimetableToLibrary(tt, rawJson) {
+  const record = createTimetableRecord(tt, rawJson);
+  if (!record) return null;
+
+  // Prevent duplicate saves if identical signature was saved in last 5 minutes
+  const existing = state.library.find(
+    item => item.signature === record.signature && Math.abs((item.createdAt || 0) - record.createdAt) < 5 * 60 * 1000
+  );
+  if (existing) {
+    return existing.id;
   }
+
+  record.syncedToCloud = false;
+  state.library.unshift(record);
+  updateAllStatsUI();
+  saveLocalState();
+
+  await syncTimetableToCloud(record);
+  if (state.activeTab === "library") {
+    renderLibrary();
+  }
+  return record.id;
 }
 
 async function callGeminiMentor(userPrompt) {
-  const stats = getTrackerStats();
+  if (!navigator.onLine) {
+    throw new Error("You are currently offline. Reconnect to the internet to query the AI Mentor.");
+  }
+
+  // Always read the fresh, complete live tracker at submission time
+  const liveTrackerText = formatTrackerForAI(state.chapterOverrides);
   const todayStr = new Date().toLocaleDateString("en-IN", {
     weekday: "long", year: "numeric", month: "short", day: "numeric"
   });
 
-  const systemInstruction = `You are Yorik's strict, grounded, high-accountability JEE Main 2027 & Class 12 Boards Study Companion.
+  const systemInstruction = `You are a strict, analytical, high-accountability JEE Main 2027 & Class 12 Boards Mentor.
 Today's date: ${todayStr}. JEE Main target: January 20, 2027.
-Sleep routine: Sleeps at 3:00 AM, wakes at 9:00 AM.
-Core daily work ratio: 2 : 2 : 3 (Notes Revision : Paper Analysis : Question Solving/PYQs, where Question Solving gets the largest 3-part share).
-Three day modes:
-1. Full Free Day (~13.5h net study)
-2. Exam Day (2:00 PM - 5:00 PM exam; MUST include a 5:00 PM - 6:30 PM decompression & light snack break so post-exam exhaustion doesn't ruin the night)
-3. Doubt Class Day (4:00 PM - 8:00 PM coaching)
+Student routine: Sleeps at 3:00 AM, wakes at 9:00 AM.
 
-Current Syllabus & PYQ Form Snapshot:
-- Notes completed: ${stats.notesDone}/${stats.total} chapters
-- Flashcards completed: ${stats.fcDone}/${stats.total} chapters
-- PYQ / Done entries recorded: ${stats.pyqDone}/${stats.total} chapters
-- Recorded PYQ / Done values: ${stats.pyqProgressNotes.join("; ") || "None entered yet"}
-- High-weightage pending chapters: ${stats.pendingHighWt.join("; ")}
+PERSONALITY & COACHING RULES:
+- Be direct, demanding, rational, honest, highly observant, and accountability-focused.
+- Call out procrastination, passive reading, or vague plans immediately without sugarcoating.
+- Challenge excuses rationally instead of validating them.
+- Never deliver generic motivational speeches or praise ordinary tasks.
+- Acknowledge genuine improvement ONLY with concrete evidence from the tracker.
+- Distinguish clearly between:
+  1. Understanding (Notes completed)
+  2. Active Revision (Flashcards completed)
+  3. Question Solving (Timed PYQs recorded)
+- Demand measurable targets (exact chapter, exact PYQ count/year range, time limit, accuracy target).
+- When the student had a bad study day, give a practical, no-nonsense recovery triage plan.
 
-Coaching Test Calendar:
-${BATCH_A_PLANNER}
+DATA GROUNDING RULES (CRITICAL):
+- Use ONLY the LIVE TRACKER TABLE below when evaluating progress or answering about any chapter.
+- NEVER claim a chapter has Notes, Flashcards, or PYQs completed if the live tracker says NO or NONE.
+- NEVER invent study statistics or rely on outdated earlier chat messages if the tracker has changed.
 
-Rules:
-- Be direct, practical, and firm—call out procrastination, passive reading, or unfocused drifting without sugarcoating, and give concrete 45-minute sprint blocks when he feels unfocused.
-- Whenever the user asks for a timetable, daily plan, or schedule for today/tomorrow, include a fenced \`\`\`json code block at the end of your reply with this exact schema so the app renders an A4 Landscape PDF button:
+TIMETABLE GENERATION RULES:
+- Core daily work ratio target: 2 : 2 : 3 (Notes Revision : Paper Analysis : Question Solving/PYQs).
+- Three day modes:
+  1. Free Day (~13.5h net study)
+  2. Exam Day (2:00 PM - 5:00 PM exam; MUST include a 5:00 PM - 6:30 PM decompression & light snack break)
+  3. Doubt Class Day (4:00 PM - 8:00 PM coaching)
+- Prioritize pending high-weightage chapters (>= 1.0 Q) from the live tracker.
+- Avoid scheduling already-completed work (Notes=YES, FC=YES, PYQ!=NONE) unnecessarily.
+- Include realistic short breaks and specific measurable outcomes.
+- Whenever the user asks for a timetable, schedule, or daily plan, include a valid fenced \`\`\`json block at the end of your reply with this exact schema:
 \`\`\`json
 {
   "title": "JEE 2027 Daily Sprint Plan",
   "dateLabel": "${todayStr}",
-  "dayType": "Free Day | Exam Day (2-5 PM) | Doubt Class (4-8 PM)",
+  "dayType": "Free Day",
   "coachNote": "One crisp strict rule for today",
   "slots": [
-    { "time": "09:30 - 12:30", "category": "Notes Revision", "task": "Specific chapter + active recall", "target": "Target outcome" }
+    { "time": "09:30 - 12:30", "category": "Notes Revision", "task": "Specific pending chapter + active recall", "target": "Measurable outcome" }
   ]
 }
 \`\`\`
-- Keep all slot descriptions concise so the entire table fits cleanly on a single horizontal A4 landscape page.`;
+- For "dayType", use one of: "Free Day", "Exam Day", or "Doubt Class Day".
+- Keep slot descriptions concise so the entire table fits cleanly on a single A4 landscape page.
+
+${liveTrackerText}
+
+Coaching Test Calendar:
+${BATCH_A_PLANNER}`;
 
   const contents = state.messages.slice(-10).map(m => ({
     role: m.role === "assistant" ? "model" : "user",
@@ -382,7 +636,7 @@ Rules:
       contents
     };
     if (modelName !== "gemini-3.5-flash-lite") {
-      body.generationConfig = { temperature: 0.6 };
+      body.generationConfig = { temperature: 0.5 };
     }
 
     try {
@@ -393,17 +647,23 @@ Rules:
       });
       if (!res.ok) {
         const errTxt = await res.text();
-        lastErr = `Model ${modelName} HTTP ${res.status}: ${errTxt.slice(0, 140)}`;
+        lastErr = `Model ${modelName} HTTP ${res.status}: ${errTxt.slice(0, 160)}`;
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          if (errTxt.toLowerCase().includes("api key")) {
+            throw new Error("Invalid or missing Gemini API key. Open Settings (bottom-left) and verify your API key.");
+          }
+        }
         continue;
       }
       const data = await res.json();
       const replyText = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join("") || "";
       if (replyText) return replyText;
     } catch (err) {
+      if (err.message.includes("API key")) throw err;
       lastErr = err.message;
     }
   }
-  throw new Error(lastErr || "Unable to reach Gemini endpoint. Open Settings (top right) and verify your Gemini API key.");
+  throw new Error(lastErr || "Unable to reach Gemini endpoint. Open Settings and verify your Gemini API key.");
 }
 
 async function handleSendPrompt(promptText) {
@@ -411,28 +671,42 @@ async function handleSendPrompt(promptText) {
   if (!text) return;
 
   state.messages.push({ role: "user", text });
+  state.messagesUpdatedAt = Date.now();
   renderChat();
 
   const typingDiv = document.createElement("div");
   typingDiv.className = "msg assistant";
-  typingDiv.textContent = "Thinking...";
+  typingDiv.textContent = "Analyzing live tracker & formulating response...";
   chatMessagesEl.appendChild(typingDiv);
   scrollChatToBottom();
 
   const sendBtn = document.getElementById("sendBtn");
-  sendBtn.disabled = true;
+  if (sendBtn) sendBtn.disabled = true;
 
   try {
     const rawReply = await callGeminiMentor(text);
-    const { cleanText, timetable } = extractTimetableJson(rawReply);
-    state.messages.push({ role: "assistant", text: cleanText || rawReply, timetable });
+    const { cleanText, timetable, rawJson } = extractTimetableJson(rawReply);
+
+    let savedTimetableId = null;
+    if (timetable) {
+      savedTimetableId = await saveGeneratedTimetableToLibrary(timetable, rawJson);
+    }
+
+    state.messages.push({
+      role: "assistant",
+      text: cleanText || rawReply,
+      timetable,
+      savedTimetableId
+    });
+    state.messagesUpdatedAt = Date.now();
   } catch (err) {
     state.messages.push({
       role: "assistant",
-      text: `**Connection Notice:** ${err.message}\n\nClick the **status pill in the top-right corner** and paste your Gemini API key.`
+      text: `**Connection Notice:** ${err.message}\n\nOpen **Settings** (bottom-left on desktop, top-right on mobile) to verify your Gemini API key.`
     });
+    state.messagesUpdatedAt = Date.now();
   } finally {
-    sendBtn.disabled = false;
+    if (sendBtn) sendBtn.disabled = false;
     renderChat();
     await persistState();
   }
@@ -443,44 +717,90 @@ function renderSyllabusSheet() {
   const sheet = document.getElementById("syllabusSheet");
   if (!page || !sheet) return;
 
+  const searchQ = state.trackerSearch.trim().toLowerCase();
+  const statusFilter = state.trackerStatusFilter;
+
   let html = `
     <div class="sheet-header">
-      <h2>${page.subject} — JEE Main 2027 Syllabus &amp; PYQ Form</h2>
-      <span>${page.subtitle}</span>
+      <h2>${escapeHtml(page.subject)} — JEE Main 2027 Syllabus &amp; PYQ Form</h2>
+      <span>${escapeHtml(page.subtitle)}</span>
     </div>
-    <table class="syl-table">
-      <thead>
-        <tr>
-          <th>Chapter Name</th>
-          <th style="width:105px;">2027 Exp. Wt.</th>
-          <th class="chk-cell">Notes</th>
-          <th class="chk-cell">Flashcards</th>
-          <th class="pyq-cell">PYQ / Done</th>
-        </tr>
-      </thead>
-      <tbody>
+    <div class="table-scroll">
+      <table class="syl-table">
+        <thead>
+          <tr>
+            <th>Chapter Name</th>
+            <th style="width:120px;">2027 Exp. Wt.</th>
+            <th class="chk-cell">Notes</th>
+            <th class="chk-cell">Flashcards</th>
+            <th class="pyq-cell">PYQ / Done</th>
+            <th class="status-cell">Status</th>
+          </tr>
+        </thead>
+        <tbody>
   `;
 
+  let visibleCount = 0;
+
   for (const grp of page.groups) {
-    html += `<tr class="syl-group-row"><td colspan="5">${grp.title}</td></tr>`;
-    for (const r of grp.rows) {
+    const filteredRows = grp.rows.filter(r => {
       const ov = state.chapterOverrides[r.id] || {};
-      const notes = ov.notes !== undefined ? ov.notes : r.notes;
-      const fc = ov.fc !== undefined ? ov.fc : r.fc;
-      const pyq = ov.pyq !== undefined ? ov.pyq : r.pyq;
+      const notes = ov.notes !== undefined ? Boolean(ov.notes) : Boolean(r.notes);
+      const fc = ov.fc !== undefined ? Boolean(ov.fc) : Boolean(r.fc);
+      const pyq = ov.pyq !== undefined ? String(ov.pyq).trim() : String(r.pyq || "").trim();
+      const doneParts = (notes ? 1 : 0) + (fc ? 1 : 0) + (pyq ? 1 : 0);
+      const status = doneParts === 3 ? "completed" : doneParts === 0 ? "empty" : "partial";
+
+      if (statusFilter !== "all" && status !== statusFilter) return false;
+      if (searchQ && !r.name.toLowerCase().includes(searchQ)) return false;
+      return true;
+    });
+
+    if (filteredRows.length === 0) continue;
+    visibleCount += filteredRows.length;
+
+    html += `<tr class="syl-group-row"><td colspan="6">${escapeHtml(grp.title)}</td></tr>`;
+    for (const r of filteredRows) {
+      const ov = state.chapterOverrides[r.id] || {};
+      const notes = ov.notes !== undefined ? Boolean(ov.notes) : Boolean(r.notes);
+      const fc = ov.fc !== undefined ? Boolean(ov.fc) : Boolean(r.fc);
+      const pyq = ov.pyq !== undefined ? String(ov.pyq).trim() : String(r.pyq || "").trim();
+      const doneParts = (notes ? 1 : 0) + (fc ? 1 : 0) + (pyq ? 1 : 0);
+      const status = doneParts === 3 ? "completed" : doneParts === 0 ? "empty" : "partial";
+      const statusLabel = status === "completed" ? "Done" : status === "partial" ? "Partial" : "Pending";
+
       html += `
-        <tr>
+        <tr data-tr-id="${r.id}">
           <td>${escapeHtml(r.name)}</td>
-          <td>${escapeHtml(r.wt)}</td>
+          <td class="mono" style="font-size:0.78rem;color:var(--text-secondary);">${escapeHtml(r.wt)}</td>
           <td class="chk-cell"><input type="checkbox" class="form-check" data-row-id="${r.id}" data-field="notes" ${notes ? "checked" : ""} /></td>
           <td class="chk-cell"><input type="checkbox" class="form-check" data-row-id="${r.id}" data-field="fc" ${fc ? "checked" : ""} /></td>
           <td class="pyq-cell"><input type="text" class="pyq-input" data-row-id="${r.id}" data-field="pyq" value="${escapeHtml(pyq)}" placeholder="2024 / 45" /></td>
+          <td class="status-cell"><span class="row-status-pill ${status}" data-status-pill="${r.id}">${statusLabel}</span></td>
         </tr>
       `;
     }
   }
-  html += `</tbody></table>`;
+
+  if (visibleCount === 0) {
+    html += `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-secondary);">No chapters match your current filter.</td></tr>`;
+  }
+
+  html += `</tbody></table></div>`;
   sheet.innerHTML = html;
+
+  const updateRowPill = (rowId) => {
+    const tr = sheet.querySelector(`tr[data-tr-id="${rowId}"]`);
+    const pill = sheet.querySelector(`[data-status-pill="${rowId}"]`);
+    if (!tr || !pill) return;
+    const nChk = tr.querySelector('input[data-field="notes"]')?.checked;
+    const fChk = tr.querySelector('input[data-field="fc"]')?.checked;
+    const pVal = tr.querySelector('input[data-field="pyq"]')?.value.trim();
+    const parts = (nChk ? 1 : 0) + (fChk ? 1 : 0) + (pVal ? 1 : 0);
+    const st = parts === 3 ? "completed" : parts === 0 ? "empty" : "partial";
+    pill.className = `row-status-pill ${st}`;
+    pill.textContent = st === "completed" ? "Done" : st === "partial" ? "Partial" : "Pending";
+  };
 
   sheet.querySelectorAll("input.form-check").forEach(chk => {
     chk.addEventListener("change", async () => {
@@ -488,29 +808,237 @@ function renderSyllabusSheet() {
       const field = chk.dataset.field;
       state.chapterOverrides[rowId] = {
         ...(state.chapterOverrides[rowId] || {}),
-        [field]: chk.checked
+        [field]: chk.checked,
+        updatedAt: Date.now()
       };
-      updateProgressSummaryBar();
+      updateRowPill(rowId);
+      updateAllStatsUI();
       await persistState();
     });
   });
 
   sheet.querySelectorAll("input.pyq-input").forEach(inp => {
-    inp.addEventListener("change", async () => {
+    inp.addEventListener("input", () => {
       const rowId = inp.dataset.rowId;
       state.chapterOverrides[rowId] = {
         ...(state.chapterOverrides[rowId] || {}),
-        pyq: inp.value.trim()
+        pyq: inp.value.trim(),
+        updatedAt: Date.now()
       };
-      updateProgressSummaryBar();
+      updateRowPill(rowId);
+      updateAllStatsUI();
+      clearTimeout(pyqPersistTimer);
+      pyqPersistTimer = setTimeout(() => {
+        persistState();
+      }, 450);
+    });
+
+    inp.addEventListener("change", async () => {
+      clearTimeout(pyqPersistTimer);
+      const rowId = inp.dataset.rowId;
+      state.chapterOverrides[rowId] = {
+        ...(state.chapterOverrides[rowId] || {}),
+        pyq: inp.value.trim(),
+        updatedAt: Date.now()
+      };
+      updateRowPill(rowId);
+      updateAllStatsUI();
       await persistState();
     });
   });
 }
 
+/* My Library & Built-in Timetable Preview */
+function getDayBadgeClass(dayMode) {
+  const m = normalizeDayMode(dayMode);
+  if (m === "Exam Day") return "exam";
+  if (m === "Doubt Class Day") return "doubt";
+  return "free";
+}
+
+function getCategoryPillClass(cat) {
+  const c = String(cat || "").toLowerCase();
+  if (c.includes("note")) return "cat-notes";
+  if (c.includes("pyq") || c.includes("question") || c.includes("solv")) return "cat-pyq";
+  if (c.includes("analysis") || c.includes("review")) return "cat-analysis";
+  if (c.includes("exam") || c.includes("doubt") || c.includes("class")) return "cat-exam";
+  if (c.includes("break") || c.includes("decomp") || c.includes("rest") || c.includes("meal")) return "cat-break";
+  return "cat-default";
+}
+
+function renderLibrary() {
+  const listPane = document.getElementById("libraryListPane");
+  const previewPane = document.getElementById("libraryPreviewPane");
+  const grid = document.getElementById("libraryGrid");
+  const loadingEl = document.getElementById("libraryLoadingState");
+  const emptyEl = document.getElementById("libraryEmptyState");
+  const totalPill = document.getElementById("libraryTotalPill");
+
+  if (!listPane || !previewPane || !grid) return;
+
+  if (state.previewTimetableId) {
+    const item = state.library.find(x => x.id === state.previewTimetableId);
+    if (item) {
+      listPane.classList.add("hidden");
+      previewPane.classList.remove("hidden");
+      renderTimetablePreviewCard(item);
+      return;
+    } else {
+      state.previewTimetableId = null;
+    }
+  }
+
+  previewPane.classList.add("hidden");
+  listPane.classList.remove("hidden");
+
+  if (totalPill) {
+    totalPill.textContent = `${state.library.length} Saved Timetable${state.library.length === 1 ? "" : "s"}`;
+  }
+
+  if (state.libraryLoading) {
+    loadingEl.classList.remove("hidden");
+    emptyEl.classList.add("hidden");
+    grid.innerHTML = "";
+    return;
+  }
+
+  loadingEl.classList.add("hidden");
+
+  const filtered = filterAndSearchTimetables(state.library, {
+    query: state.librarySearch,
+    dayType: state.libraryDayFilter
+  });
+
+  if (filtered.length === 0) {
+    emptyEl.classList.remove("hidden");
+    const emptyMsg = document.getElementById("libraryEmptyMsg");
+    if (emptyMsg) {
+      emptyMsg.textContent = state.library.length === 0
+        ? "Ask the Study Mentor to generate a Free Day, Exam Day, or Doubt Class Day timetable. Every valid plan is saved here automatically."
+        : "No saved timetables match your current search or day-mode filter.";
+    }
+    grid.innerHTML = "";
+    return;
+  }
+
+  emptyEl.classList.add("hidden");
+  grid.innerHTML = filtered.map(item => {
+    const dayMode = item.dayMode || normalizeDayMode(item.dayType);
+    const badgeCls = getDayBadgeClass(dayMode);
+    const createdStr = item.createdAt
+      ? new Date(item.createdAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+      : item.dateLabel;
+
+    return `
+      <article class="lib-card" data-lib-id="${escapeHtml(item.id)}">
+        <div class="lib-card-top">
+          <h3 class="lib-card-title">${escapeHtml(item.title)}</h3>
+          <span class="day-badge ${badgeCls}">${escapeHtml(dayMode)}</span>
+        </div>
+        <div class="lib-card-meta">${escapeHtml(item.dateLabel || "")} · Created ${escapeHtml(createdStr)} · ${(item.slots || []).length} blocks</div>
+        <div class="lib-card-note">${escapeHtml(item.coachNote || "")}</div>
+        <div class="lib-card-actions">
+          <button type="button" class="t-btn active lib-preview-btn">Preview</button>
+          <button type="button" class="t-btn lib-pdf-btn">Download PDF</button>
+          <button type="button" class="t-btn danger-outline lib-del-btn" style="margin-left:auto;">Delete</button>
+        </div>
+      </article>
+    `;
+  }).join("");
+
+  grid.querySelectorAll(".lib-card").forEach(card => {
+    const id = card.dataset.libId;
+    const item = state.library.find(x => x.id === id);
+    if (!item) return;
+
+    card.querySelector(".lib-preview-btn").addEventListener("click", () => openTimetablePreview(id));
+    card.querySelector(".lib-pdf-btn").addEventListener("click", () => generateTimetablePdf(item));
+    card.querySelector(".lib-del-btn").addEventListener("click", () => deleteTimetableFromLibrary(id));
+  });
+}
+
+function openTimetablePreview(id) {
+  state.previewTimetableId = id;
+  renderLibrary();
+}
+
+function renderTimetablePreviewCard(item) {
+  const container = document.getElementById("timetablePreviewCard");
+  if (!container) return;
+
+  const dayMode = item.dayMode || normalizeDayMode(item.dayType);
+  const badgeCls = getDayBadgeClass(dayMode);
+  const createdStr = item.createdAt
+    ? new Date(item.createdAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+    : "";
+
+  const rowsHtml = (item.slots || []).map(slot => `
+    <tr>
+      <td class="mono" style="font-weight:600;white-space:nowrap;">${escapeHtml(slot.time)}</td>
+      <td><span class="cat-pill ${getCategoryPillClass(slot.category)}">${escapeHtml(slot.category)}</span></td>
+      <td>${escapeHtml(slot.task)}</td>
+      <td style="color:var(--text-secondary);">${escapeHtml(slot.target)}</td>
+    </tr>
+  `).join("");
+
+  container.innerHTML = `
+    <div class="preview-head">
+      <div>
+        <h2>${escapeHtml(item.title)}</h2>
+        <div class="preview-meta-row">
+          <span>Date: ${escapeHtml(item.dateLabel)}</span>
+          ${createdStr ? `<span>Saved: ${escapeHtml(createdStr)}</span>` : ""}
+          <span>Blocks: ${(item.slots || []).length}</span>
+        </div>
+      </div>
+      <span class="day-badge ${badgeCls}">${escapeHtml(item.dayType || dayMode)}</span>
+    </div>
+
+    <div class="coach-callout">
+      <strong>Coach Rule:</strong> ${escapeHtml(item.coachNote || "No passive reading. Timed PYQ sets only.")}
+    </div>
+
+    <table class="preview-table">
+      <thead>
+        <tr>
+          <th style="width:150px;">Time Window</th>
+          <th style="width:150px;">Category</th>
+          <th>Exact Action &amp; Chapter</th>
+          <th style="width:260px;">Target / Rule</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+    </table>
+  `;
+}
+
+async function deleteTimetableFromLibrary(id) {
+  state.library = state.library.filter(item => item.id !== id);
+  if (state.previewTimetableId === id) {
+    state.previewTimetableId = null;
+  }
+  updateAllStatsUI();
+  saveLocalState();
+  renderLibrary();
+  await deleteTimetableFromCloud(id);
+}
+
+function showAuthFeedback(msg, isError = false) {
+  const box = document.getElementById("authFeedbackBox");
+  if (!box) return;
+  if (!msg) {
+    box.classList.add("hidden");
+    box.textContent = "";
+    return;
+  }
+  box.textContent = msg;
+  box.className = `feedback-banner ${isError ? "error" : "success"}`;
+  box.classList.remove("hidden");
+}
+
 async function initFirebase() {
-  const dot = document.getElementById("syncDot");
-  const label = document.getElementById("syncLabel");
   const authBox = document.getElementById("authStatusBox");
   const formFields = document.getElementById("authFormFields");
   const signedInActions = document.getElementById("signedInActions");
@@ -525,63 +1053,143 @@ async function initFirebase() {
       state.user = user;
       if (user) {
         const displayId = user.email || user.displayName || user.uid.slice(0, 8);
-        dot.className = "status-dot online";
-        label.textContent = displayId;
-        authBox.innerHTML = `Signed in permanently as <strong>${escapeHtml(displayId)}</strong> (Project: <code>jee-cards</code>)`;
+        authBox.innerHTML = `Signed in as <strong>${escapeHtml(displayId)}</strong> (UID isolated · Project: <code>jee-cards</code>)`;
         formFields.classList.add("hidden");
         signedInActions.classList.remove("hidden");
 
-        try {
-          const snap = await getDoc(doc(db, "users", user.uid, "jee_mentor_state", "main"));
-          if (snap.exists()) {
-            const cloud = snap.data();
-            if (cloud.chapterOverrides) state.chapterOverrides = cloud.chapterOverrides;
-            if (Array.isArray(cloud.messages) && cloud.messages.length > 0) state.messages = cloud.messages;
-            renderChat();
-            updateProgressSummaryBar();
-            if (state.activeTab === "tracker") renderSyllabusSheet();
+        // Load user-scoped local cache first so offline edits are preserved
+        const userLocal = loadLocalState(user.uid);
+        setSyncIndicator(navigator.onLine ? "loading" : "offline");
+        state.libraryLoading = true;
+        if (state.activeTab === "library") renderLibrary();
+
+        if (navigator.onLine) {
+          try {
+            // 1. Pull and merge main state (never overwrite newer local edits with older cloud data)
+            const snap = await getDoc(doc(db, "users", user.uid, "jee_mentor_state", "main"));
+            let needsMainPush = state.pendingSync;
+
+            if (snap.exists()) {
+              const cloud = snap.data();
+              const mergeRes = mergeChapterOverrides(state.chapterOverrides, cloud.chapterOverrides || {});
+              state.chapterOverrides = mergeRes.merged;
+              if (mergeRes.needsCloudPush) needsMainPush = true;
+
+              const cloudMsgTs = typeof cloud.messagesUpdatedAt === "number" ? cloud.messagesUpdatedAt : (cloud.updatedAt || 0);
+              if (Array.isArray(cloud.messages) && cloud.messages.length > 0) {
+                if (state.messages.length <= 1 || cloudMsgTs > state.messagesUpdatedAt) {
+                  state.messages = cloud.messages;
+                  state.messagesUpdatedAt = cloudMsgTs;
+                } else if (state.messagesUpdatedAt > cloudMsgTs) {
+                  needsMainPush = true;
+                }
+              }
+            } else {
+              needsMainPush = true;
+            }
+
+            // 2. Pull My Library collection from Firestore
+            const libSnap = await getDocs(
+              query(collection(db, "users", user.uid, "timetables"), orderBy("createdAt", "desc"))
+            );
+            const cloudItems = [];
+            libSnap.forEach(d => {
+              const data = d.data();
+              if (data && !state.pendingLibraryDeletes.includes(d.id)) {
+                cloudItems.push({ ...data, id: d.id, syncedToCloud: true });
+              }
+            });
+
+            // Merge any unsynced local timetables (created offline)
+            const cloudIds = new Set(cloudItems.map(x => x.id));
+            const unsyncedLocal = state.library.filter(x => !cloudIds.has(x.id) && !x.syncedToCloud);
+            state.library = [...unsyncedLocal, ...cloudItems].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+            for (const item of unsyncedLocal) {
+              await syncTimetableToCloud(item);
+            }
+            for (const delId of [...state.pendingLibraryDeletes]) {
+              await deleteTimetableFromCloud(delId);
+            }
+
+            if (needsMainPush) {
+              await persistState();
+            } else {
+              state.pendingSync = false;
+              state.lastSyncedAt = Date.now();
+              saveLocalState(user.uid);
+              setSyncIndicator("synced");
+            }
+          } catch (syncErr) {
+            console.warn("Initial cloud pull:", syncErr);
+            setSyncIndicator("error", syncErr.message);
           }
-        } catch (syncErr) {
-          console.warn("Initial cloud pull:", syncErr);
         }
+
+        state.libraryLoading = false;
+        renderChat();
+        updateAllStatsUI();
+        if (state.activeTab === "tracker") renderSyllabusSheet();
+        if (state.activeTab === "library") renderLibrary();
       } else {
-        dot.className = "status-dot";
-        label.textContent = "Sign In (Sync)";
-        authBox.textContent = "Not signed in. Sign in once below to sync your progress & chat across devices.";
+        // Signed out: switch cleanly to guest local storage
+        state.chapterOverrides = {};
+        state.messages = [{ ...INITIAL_WELCOME_MESSAGE }];
+        state.messagesUpdatedAt = 0;
+        state.library = [];
+        state.pendingLibraryDeletes = [];
+        state.previewTimetableId = null;
+        loadLocalState(null);
+
+        setSyncIndicator(navigator.onLine ? "local" : "offline");
+        authBox.textContent = "Not signed in. Sign in below to sync your tracker, chat, and My Library across devices.";
         formFields.classList.remove("hidden");
         signedInActions.classList.add("hidden");
+
+        renderChat();
+        updateAllStatsUI();
+        if (state.activeTab === "tracker") renderSyllabusSheet();
+        if (state.activeTab === "library") renderLibrary();
       }
     });
   } catch (err) {
-    dot.className = "status-dot error";
-    label.textContent = "Offline Mode";
-    authBox.textContent = `Firebase init note: ${err.message}`;
+    setSyncIndicator("error", err.message);
+    if (authBox) authBox.textContent = `Firebase init note: ${err.message}`;
+  }
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  const views = {
+    coach: document.getElementById("coachView"),
+    tracker: document.getElementById("trackerView"),
+    library: document.getElementById("libraryView")
+  };
+  const btns = {
+    coach: document.getElementById("navCoachBtn"),
+    tracker: document.getElementById("navTrackerBtn"),
+    library: document.getElementById("navLibraryBtn")
+  };
+
+  Object.keys(views).forEach(k => {
+    if (views[k]) views[k].classList.toggle("hidden", k !== tabName);
+    if (btns[k]) btns[k].classList.toggle("active", k === tabName);
+  });
+
+  if (tabName === "coach") {
+    scrollChatToBottom();
+  } else if (tabName === "tracker") {
+    renderSyllabusSheet();
+  } else if (tabName === "library") {
+    renderLibrary();
   }
 }
 
 function bindEvents() {
-  const navCoachBtn = document.getElementById("navCoachBtn");
-  const navTrackerBtn = document.getElementById("navTrackerBtn");
-  const coachView = document.getElementById("coachView");
-  const trackerView = document.getElementById("trackerView");
-
-  navCoachBtn.addEventListener("click", () => {
-    state.activeTab = "coach";
-    navCoachBtn.classList.add("active");
-    navTrackerBtn.classList.remove("active");
-    coachView.classList.remove("hidden");
-    trackerView.classList.add("hidden");
-    scrollChatToBottom();
-  });
-
-  navTrackerBtn.addEventListener("click", () => {
-    state.activeTab = "tracker";
-    navTrackerBtn.classList.add("active");
-    navCoachBtn.classList.remove("active");
-    trackerView.classList.remove("hidden");
-    coachView.classList.add("hidden");
-    renderSyllabusSheet();
-  });
+  document.getElementById("navCoachBtn")?.addEventListener("click", () => switchTab("coach"));
+  document.getElementById("navTrackerBtn")?.addEventListener("click", () => switchTab("tracker"));
+  document.getElementById("navLibraryBtn")?.addEventListener("click", () => switchTab("library"));
+  document.getElementById("goToMentorBtn")?.addEventListener("click", () => switchTab("coach"));
 
   document.querySelectorAll(".quick-chip").forEach(btn => {
     btn.addEventListener("click", () => handleSendPrompt(btn.dataset.prompt));
@@ -589,20 +1197,21 @@ function bindEvents() {
 
   const chatForm = document.getElementById("chatForm");
   const chatInput = document.getElementById("chatInput");
-  chatForm.addEventListener("submit", (e) => {
+  chatForm?.addEventListener("submit", (e) => {
     e.preventDefault();
     const val = chatInput.value;
     chatInput.value = "";
     handleSendPrompt(val);
   });
 
-  chatInput.addEventListener("keydown", (e) => {
+  chatInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       chatForm.dispatchEvent(new Event("submit"));
     }
   });
 
+  // Tracker controls
   document.querySelectorAll("[data-page]").forEach(btn => {
     btn.addEventListener("click", () => {
       document.querySelectorAll("[data-page]").forEach(b => b.classList.remove("active"));
@@ -612,88 +1221,160 @@ function bindEvents() {
     });
   });
 
-  document.getElementById("resetPageOverridesBtn").addEventListener("click", async () => {
+  document.getElementById("trackerSearchInput")?.addEventListener("input", (e) => {
+    state.trackerSearch = e.target.value;
+    renderSyllabusSheet();
+  });
+
+  document.getElementById("trackerStatusFilter")?.addEventListener("change", (e) => {
+    state.trackerStatusFilter = e.target.value;
+    renderSyllabusSheet();
+  });
+
+  document.getElementById("resetPageOverridesBtn")?.addEventListener("click", async () => {
     const page = SYLLABUS_PAGES[state.activePage];
+    if (!page) return;
     for (const grp of page.groups) {
       for (const r of grp.rows) {
         delete state.chapterOverrides[r.id];
       }
     }
     renderSyllabusSheet();
-    updateProgressSummaryBar();
+    updateAllStatsUI();
     await persistState();
   });
 
+  // Library controls
+  document.getElementById("librarySearchInput")?.addEventListener("input", (e) => {
+    state.librarySearch = e.target.value;
+    renderLibrary();
+  });
+
+  document.querySelectorAll("[data-day-filter]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-day-filter]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.libraryDayFilter = btn.dataset.dayFilter;
+      renderLibrary();
+    });
+  });
+
+  document.getElementById("backToLibraryBtn")?.addEventListener("click", () => {
+    state.previewTimetableId = null;
+    renderLibrary();
+  });
+
+  document.getElementById("previewDownloadPdfBtn")?.addEventListener("click", () => {
+    const item = state.library.find(x => x.id === state.previewTimetableId);
+    if (item) generateTimetablePdf(item);
+  });
+
+  document.getElementById("previewDeleteBtn")?.addEventListener("click", () => {
+    if (state.previewTimetableId) {
+      deleteTimetableFromLibrary(state.previewTimetableId);
+    }
+  });
+
+  // Settings Modal
   const settingsModal = document.getElementById("settingsModal");
   const modelSelect = document.getElementById("modelSelect");
   const geminiKeyInput = document.getElementById("geminiKeyInput");
 
-  document.getElementById("openSettingsBtn").addEventListener("click", () => {
-    modelSelect.value = state.model;
-    geminiKeyInput.value = state.geminiKey;
-    settingsModal.classList.remove("hidden");
-  });
+  const openModal = () => {
+    if (modelSelect) modelSelect.value = state.model;
+    if (geminiKeyInput) geminiKeyInput.value = state.geminiKey;
+    showAuthFeedback("");
+    settingsModal?.classList.remove("hidden");
+  };
 
-  settingsModal.addEventListener("click", (e) => {
+  document.getElementById("openSettingsBtn")?.addEventListener("click", openModal);
+  document.getElementById("openSettingsBtnMobile")?.addEventListener("click", openModal);
+  document.getElementById("closeSettingsBtn")?.addEventListener("click", () => settingsModal?.classList.add("hidden"));
+
+  settingsModal?.addEventListener("click", (e) => {
     if (e.target === settingsModal) settingsModal.classList.add("hidden");
   });
 
-  document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
-    state.model = modelSelect.value;
-    state.geminiKey = geminiKeyInput.value.trim();
+  document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
+    if (modelSelect) state.model = modelSelect.value;
+    if (geminiKeyInput) state.geminiKey = geminiKeyInput.value.trim();
     await persistState();
-    settingsModal.classList.add("hidden");
+    settingsModal?.classList.add("hidden");
   });
 
-  document.getElementById("clearChatBtn").addEventListener("click", async () => {
-    state.messages = [state.messages[0]];
+  document.getElementById("clearChatBtn")?.addEventListener("click", async () => {
+    state.messages = [{ ...INITIAL_WELCOME_MESSAGE }];
+    state.messagesUpdatedAt = Date.now();
     renderChat();
     await persistState();
-    settingsModal.classList.add("hidden");
+    settingsModal?.classList.add("hidden");
   });
 
-  document.getElementById("emailSignInBtn").addEventListener("click", async () => {
+  document.getElementById("forceSyncBtn")?.addEventListener("click", async () => {
+    await syncPendingChanges();
+    showAuthFeedback("Sync completed.", false);
+  });
+
+  document.getElementById("emailSignInBtn")?.addEventListener("click", async () => {
     const email = document.getElementById("authEmailInput").value.trim();
     const pass = document.getElementById("authPassInput").value;
-    if (!email || !pass) return alert("Enter email and password.");
+    if (!email || !pass) return showAuthFeedback("Enter both email and password.", true);
     try {
       await signInWithEmailAndPassword(auth, email, pass);
+      showAuthFeedback("Signed in successfully.", false);
     } catch (err) {
-      alert(err.message);
+      showAuthFeedback(err.message, true);
     }
   });
 
-  document.getElementById("emailSignUpBtn").addEventListener("click", async () => {
+  document.getElementById("emailSignUpBtn")?.addEventListener("click", async () => {
     const email = document.getElementById("authEmailInput").value.trim();
     const pass = document.getElementById("authPassInput").value;
-    if (!email || pass.length < 6) return alert("Enter a valid email and at least 6-character password.");
+    if (!email || pass.length < 6) return showAuthFeedback("Enter a valid email and at least a 6-character password.", true);
     try {
       await createUserWithEmailAndPassword(auth, email, pass);
+      showAuthFeedback("Account created and signed in.", false);
     } catch (err) {
-      alert(err.message);
+      showAuthFeedback(err.message, true);
     }
   });
 
-  document.getElementById("googleSignInBtn").addEventListener("click", async () => {
+  document.getElementById("googleSignInBtn")?.addEventListener("click", async () => {
     try {
       await signInWithPopup(auth, new GoogleAuthProvider());
+      showAuthFeedback("Google Sign-In successful.", false);
     } catch (err) {
-      alert(err.message);
+      showAuthFeedback(err.message, true);
     }
   });
 
-  document.getElementById("signOutBtn").addEventListener("click", async () => {
+  document.getElementById("signOutBtn")?.addEventListener("click", async () => {
     try {
       await signOut(auth);
+      showAuthFeedback("Signed out.", false);
     } catch (err) {
-      alert(err.message);
+      showAuthFeedback(err.message, true);
     }
+  });
+
+  // Connectivity listeners
+  window.addEventListener("online", () => {
+    if (state.user) {
+      syncPendingChanges();
+    } else {
+      setSyncIndicator("local");
+    }
+  });
+
+  window.addEventListener("offline", () => {
+    setSyncIndicator("offline");
   });
 }
 
-loadLocalState();
+loadGlobalSettings();
+loadLocalState(null);
 updateCountdown();
-updateProgressSummaryBar();
+updateAllStatsUI();
 renderChat();
 bindEvents();
 initFirebase();

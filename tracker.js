@@ -159,3 +159,186 @@ Aakash Gandhinagar Batch A Revision & Test Planner (Nov 2026 - Jan 2027):
 - AIATS-4 (26 Dec Sat 4-7 PM Full Class XII JEE Main) & AIATS-4-A (27 Dec Sun Full Class XII JEE Adv)
 - Total 52 Tests between 01 Nov 2026 and 20 Jan 2027 (including 19 Original JEE Main Papers + 12 FTS Papers).
 `;
+
+export function parseWeightageQ(wtStr) {
+  const m = String(wtStr || "").match(/([\d.]+)\s*Q/i);
+  return m ? parseFloat(m[1]) : 0.5;
+}
+
+export function getNormalizedTrackerData(chapterOverrides = {}) {
+  const chapters = [];
+  const bySubject = {};
+  const overall = {
+    total: 0,
+    notesDone: 0,
+    fcDone: 0,
+    pyqDone: 0,
+    fullyCompleted: 0,
+    partiallyCompleted: 0,
+    empty: 0
+  };
+
+  for (const page of SYLLABUS_PAGES) {
+    const subj = page.subject;
+    if (!bySubject[subj]) {
+      bySubject[subj] = {
+        subject: subj,
+        total: 0,
+        notesDone: 0,
+        fcDone: 0,
+        pyqDone: 0,
+        fullyCompleted: 0,
+        partiallyCompleted: 0,
+        empty: 0
+      };
+    }
+    const subjStats = bySubject[subj];
+
+    for (const grp of page.groups) {
+      for (const row of grp.rows) {
+        const ov = (chapterOverrides && chapterOverrides[row.id]) || {};
+        const notes = ov.notes !== undefined ? Boolean(ov.notes) : Boolean(row.notes);
+        const fc = ov.fc !== undefined ? Boolean(ov.fc) : Boolean(row.fc);
+        const pyq = ov.pyq !== undefined ? String(ov.pyq).trim() : String(row.pyq || "").trim();
+        const wtNum = parseWeightageQ(row.wt);
+
+        const doneParts = (notes ? 1 : 0) + (fc ? 1 : 0) + (pyq ? 1 : 0);
+        const status = doneParts === 3 ? "completed" : doneParts === 0 ? "empty" : "partial";
+
+        const entry = {
+          id: row.id,
+          subject: subj,
+          group: grp.title,
+          name: row.name,
+          wt: row.wt,
+          wtNum,
+          notes,
+          fc,
+          pyq,
+          status,
+          updatedAt: typeof ov.updatedAt === "number" ? ov.updatedAt : 0
+        };
+        chapters.push(entry);
+
+        overall.total++;
+        subjStats.total++;
+
+        if (notes) { overall.notesDone++; subjStats.notesDone++; }
+        if (fc) { overall.fcDone++; subjStats.fcDone++; }
+        if (pyq) { overall.pyqDone++; subjStats.pyqDone++; }
+
+        if (status === "completed") {
+          overall.fullyCompleted++;
+          subjStats.fullyCompleted++;
+        } else if (status === "partial") {
+          overall.partiallyCompleted++;
+          subjStats.partiallyCompleted++;
+        } else {
+          overall.empty++;
+          subjStats.empty++;
+        }
+      }
+    }
+  }
+
+  const pendingHighWt = chapters
+    .filter(c => c.wtNum >= 1.0 && c.status !== "completed")
+    .sort((a, b) => b.wtNum - a.wtNum);
+
+  return {
+    chapters,
+    overall,
+    bySubject,
+    pendingHighWt
+  };
+}
+
+export function formatTrackerForAI(chapterOverrides = {}) {
+  const data = getNormalizedTrackerData(chapterOverrides);
+  const { overall, bySubject, chapters, pendingHighWt } = data;
+
+  const lines = [];
+  lines.push(`OVERALL STATS (${overall.total} chapters):`);
+  lines.push(`- Notes Completed: ${overall.notesDone}/${overall.total}`);
+  lines.push(`- Flashcards Completed: ${overall.fcDone}/${overall.total}`);
+  lines.push(`- PYQ Entries Recorded: ${overall.pyqDone}/${overall.total}`);
+  lines.push(`- Fully Completed (Notes + Flashcards + PYQ): ${overall.fullyCompleted}/${overall.total}`);
+  lines.push(`- Partially Completed: ${overall.partiallyCompleted}/${overall.total}`);
+  lines.push(`- Untouched (Empty): ${overall.empty}/${overall.total}`);
+  lines.push("");
+  lines.push("SUBJECT BREAKDOWN:");
+  for (const subj of Object.keys(bySubject)) {
+    const s = bySubject[subj];
+    lines.push(`- ${subj} (${s.total} ch): Notes ${s.notesDone}/${s.total}, Flashcards ${s.fcDone}/${s.total}, PYQ ${s.pyqDone}/${s.total}, Fully Done ${s.fullyCompleted}/${s.total}`);
+  }
+  lines.push("");
+  lines.push("TOP PENDING HIGH-WEIGHTAGE CHAPTERS (>=1.0 Q, incomplete):");
+  if (pendingHighWt.length === 0) {
+    lines.push("- None (all >=1.0 Q chapters fully completed)");
+  } else {
+    pendingHighWt.slice(0, 15).forEach(c => {
+      lines.push(`- [${c.id}] ${c.name} (${c.subject}, ${c.wt}) -> Notes:${c.notes ? "DONE" : "PENDING"} | Flashcards:${c.fc ? "DONE" : "PENDING"} | PYQ:${c.pyq || "PENDING"}`);
+    });
+  }
+  lines.push("");
+  lines.push("COMPLETE LIVE TRACKER TABLE (ALL 77 CHAPTERS — AUTHORITATIVE SOURCE OF TRUTH):");
+  let currentSubj = "";
+  for (const c of chapters) {
+    if (c.subject !== currentSubj) {
+      currentSubj = c.subject;
+      lines.push(`[${currentSubj.toUpperCase()}]`);
+    }
+    lines.push(`${c.id} | ${c.name} | Wt:${c.wt} | Notes:${c.notes ? "YES" : "NO"} | FC:${c.fc ? "YES" : "NO"} | PYQ:${c.pyq ? c.pyq : "NONE"} | Status:${c.status.toUpperCase()}`);
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Merges local and cloud chapterOverrides per-chapter using updatedAt timestamps
+ * so older cloud state never overwrites newer local edits.
+ */
+export function mergeChapterOverrides(localOverrides = {}, cloudOverrides = {}) {
+  const merged = {};
+  const allIds = new Set([
+    ...Object.keys(localOverrides || {}),
+    ...Object.keys(cloudOverrides || {})
+  ]);
+
+  let localWinsCount = 0;
+  let cloudWinsCount = 0;
+
+  for (const id of allIds) {
+    const loc = localOverrides ? localOverrides[id] : undefined;
+    const cld = cloudOverrides ? cloudOverrides[id] : undefined;
+
+    if (loc && !cld) {
+      merged[id] = { ...loc };
+      localWinsCount++;
+    } else if (cld && !loc) {
+      merged[id] = { ...cld };
+      cloudWinsCount++;
+    } else if (loc && cld) {
+      const locTs = typeof loc.updatedAt === "number" ? loc.updatedAt : 0;
+      const cldTs = typeof cld.updatedAt === "number" ? cld.updatedAt : 0;
+
+      if (locTs > cldTs) {
+        merged[id] = { ...cld, ...loc, updatedAt: locTs };
+        localWinsCount++;
+      } else if (cldTs > locTs) {
+        merged[id] = { ...loc, ...cld, updatedAt: cldTs };
+        cloudWinsCount++;
+      } else {
+        // Equal or missing timestamps: prefer local if it has any defined fields over empty, else cloud
+        merged[id] = { ...cld, ...loc };
+      }
+    }
+  }
+
+  return {
+    merged,
+    needsCloudPush: localWinsCount > 0,
+    localWinsCount,
+    cloudWinsCount
+  };
+}
