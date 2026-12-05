@@ -359,6 +359,20 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function renderLatex(expr, displayMode) {
+  const clean = String(expr || "").trim();
+  if (typeof window !== "undefined" && window.katex && typeof window.katex.renderToString === "function") {
+    try {
+      return window.katex.renderToString(clean, {
+        displayMode,
+        throwOnError: false,
+        strict: false
+      });
+    } catch (_) {}
+  }
+  return `<code>${escapeHtml(clean)}</code>`;
+}
+
 function renderMarkdown(rawText) {
   let text = String(rawText || "").replace(/\r\n/g, "\n");
   const codeBlocks = [];
@@ -367,6 +381,27 @@ function renderMarkdown(rawText) {
     codeBlocks.push(`<pre><code>${escapeHtml(code.trimEnd())}</code></pre>`);
     return `@@CODEBLOCK_${idx}@@`;
   });
+
+  const mathBlocks = [];
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => {
+    const idx = mathBlocks.length;
+    mathBlocks.push(renderLatex(tex, true));
+    return `\n@@MATHBLOCK_${idx}@@\n`;
+  });
+  text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, tex) => {
+    const idx = mathBlocks.length;
+    mathBlocks.push(renderLatex(tex, true));
+    return `\n@@MATHBLOCK_${idx}@@\n`;
+  });
+
+  const mathInlines = [];
+  const stashInlineMath = (tex) => {
+    const idx = mathInlines.length;
+    mathInlines.push(renderLatex(tex, false));
+    return `@@MATHINLINE_${idx}@@`;
+  };
+  text = text.replace(/\\\((.+?)\\\)/g, (_, tex) => stashInlineMath(tex));
+  text = text.replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_, tex) => stashInlineMath(tex));
 
   const lines = text.split("\n");
   const out = [];
@@ -402,8 +437,6 @@ function renderMarkdown(rawText) {
     h = h.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
     h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     h = h.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    h = h.replace(/\$\$([^$]+)\$\$/g, "<code>$1</code>");
-    h = h.replace(/\$([^$]+)\$/g, "<code>$1</code>");
     return h;
   }
 
@@ -418,9 +451,15 @@ function renderMarkdown(rawText) {
       flushTable();
     }
 
-    if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) {
+    if (/^@@CODEBLOCK_\d+@@$/.test(trimmed) || /^@@MATHBLOCK_\d+@@$/.test(trimmed)) {
       closeLists();
       out.push(trimmed);
+      continue;
+    }
+
+    if (/^([-*_])\1{2,}$/.test(trimmed)) {
+      closeLists();
+      out.push('<hr class="md-hr" />');
       continue;
     }
 
@@ -463,6 +502,12 @@ function renderMarkdown(rawText) {
   flushTable();
 
   let finalHtml = out.join("\n");
+  mathBlocks.forEach((blk, i) => {
+    finalHtml = finalHtml.replace(`@@MATHBLOCK_${i}@@`, blk);
+  });
+  mathInlines.forEach((inl, i) => {
+    finalHtml = finalHtml.replace(`@@MATHINLINE_${i}@@`, inl);
+  });
   codeBlocks.forEach((blk, i) => {
     finalHtml = finalHtml.replace(`@@CODEBLOCK_${i}@@`, blk);
   });
@@ -581,6 +626,7 @@ PERSONALITY & COACHING RULES:
   3. Question Solving (Timed PYQs recorded)
 - Demand measurable targets (exact chapter, exact PYQ count/year range, time limit, accuracy target).
 - When the student had a bad study day, give a practical, no-nonsense recovery triage plan.
+- Always wrap mathematical formulas, equations, symbols, and units in `$...$` (inline) or `$$...$$` (display) so they render with KaTeX.
 
 DATA GROUNDING RULES (CRITICAL):
 - Use ONLY the LIVE TRACKER TABLE below when evaluating progress or answering about any chapter.
@@ -1405,3 +1451,5 @@ updateAllStatsUI();
 renderChat();
 bindEvents();
 initFirebase();
+
+window.addEventListener("load", () => { if (window.katex) renderChat(); });

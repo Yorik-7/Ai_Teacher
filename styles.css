@@ -468,6 +468,24 @@ html, body {
   font-weight: 600;
 }
 
+.msg.assistant hr.md-hr {
+  border: none;
+  border-top: 1px solid var(--border-strong);
+  margin: 12px 0;
+}
+
+.msg.assistant .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0;
+  margin: 8px 0;
+}
+
+.msg.assistant .katex {
+  font-size: 1.02em;
+  color: var(--text-main);
+}
+
 .tt-card {
   margin-top: 12px;
   padding: 12px 14px;
