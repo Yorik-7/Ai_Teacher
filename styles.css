@@ -1398,3 +1398,318 @@ html, body {
     padding: 3px 0;
   }
 }
+
+
+/* Artifact Type Badges */
+.day-badge.quiz { background: var(--warning-soft); color: var(--warning); }
+.day-badge.checklist { background: var(--success-soft); color: var(--success); }
+.day-badge.html { background: var(--accent-secondary-soft); color: var(--accent-secondary); }
+
+/* Interactive Quiz Runner */
+.quiz-runner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.quiz-score-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+}
+
+.quiz-q-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quiz-q-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.quiz-q-text {
+  font-size: 0.94rem;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+
+.quiz-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-opt-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.quiz-opt-btn:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+  background: var(--bg-elevated);
+}
+
+.quiz-opt-btn.selected {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+
+.quiz-opt-btn.correct {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.quiz-opt-btn.wrong {
+  border-color: var(--error);
+  background: var(--error-soft);
+}
+
+.quiz-opt-letter {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: var(--accent-secondary);
+  flex-shrink: 0;
+}
+
+.quiz-explanation {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border-left: 3px solid var(--accent-secondary);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-main);
+}
+
+/* Interactive Checklist Runner */
+.checklist-runner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.chk-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chk-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-secondary);
+}
+
+.chk-section {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+
+.chk-section h3 {
+  margin: 0 0 10px;
+  font-size: 0.92rem;
+  color: var(--accent-secondary);
+}
+
+.chk-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.chk-item-row:last-child {
+  border-bottom: none;
+}
+
+.chk-item-row.done .chk-item-text {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.chk-item-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chk-item-text {
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-main);
+}
+
+.chk-item-meta {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Sandboxed HTML Iframe Preview */
+.html-preview-frame {
+  width: 100%;
+  min-height: 580px;
+  height: 70dvh;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: #0B1020;
+}
+
+
+/* Chat Library Attachment (+) */
+.attach-btn {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--accent-secondary);
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.attach-btn:hover {
+  background: var(--bg-elevated);
+  border-color: var(--accent-primary);
+  color: var(--text-main);
+}
+
+.attached-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--border);
+}
+
+.attached-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-primary-soft);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  color: var(--text-main);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.attached-chip-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.attached-chip-remove:hover {
+  color: var(--error);
+}
+
+.attach-modal-card {
+  max-width: 540px;
+}
+
+.attach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52dvh;
+  overflow-y: auto;
+}
+
+.attach-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  color: var(--text-main);
+  font-family: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.attach-item:hover {
+  border-color: var(--accent-primary);
+  background: var(--bg-elevated);
+}
+
+.attach-item.selected {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.attach-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.attach-item-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attach-item-meta {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+}

@@ -29,7 +29,7 @@ import {
   mergeChapterOverrides
 } from "./tracker.js";
 import {
-  extractTimetableJson,
+  extractArtifactFromReply,
   createTimetableRecord,
   filterAndSearchTimetables,
   normalizeDayMode
@@ -69,6 +69,9 @@ const state = {
   librarySearch: "",
   libraryDayFilter: "All",
   previewTimetableId: null,
+  attachedArtifactIds: [],
+  attachFilter: "All",
+  attachSearch: "", 
   libraryLoading: false,
   model: "gemini-3.5-flash-lite",
   geminiKey: "",
@@ -88,6 +91,9 @@ let db = null;
 let auth = null;
 let pyqPersistTimer = null;
 let isSending = false;
+let activeHtmlFrame = null;
+let activeHtmlItemId = null;
+let htmlStateSyncTimer = null;
 
 function getStorageKey(uid = null) {
   return uid ? `${STORAGE_PREFIX}_uid_${uid}` : `${STORAGE_PREFIX}_guest`;
@@ -539,27 +545,37 @@ function renderChat() {
       div.textContent = m.text;
     } else {
       div.innerHTML = renderMarkdown(m.text);
-      if (m.timetable && Array.isArray(m.timetable.slots)) {
+      const art = m.artifact || (m.timetable && Array.isArray(m.timetable.slots) ? { kind: "timetable", ...m.timetable } : null);
+      if (art) {
         const card = document.createElement("div");
         card.className = "tt-card";
         const savedRecord = m.savedTimetableId
           ? state.library.find(x => x.id === m.savedTimetableId)
           : null;
+        const kind = art.kind || "timetable";
+        let metaText = "";
+        if (kind === "timetable") metaText = `${art.dayMode || art.dayType || ""} · ${(art.slots || []).length} blocks`;
+        else if (kind === "quiz") metaText = `Practice Test · ${(art.questions || []).length} questions`;
+        else if (kind === "checklist") {
+          const totalItems = (art.sections || []).reduce((acc, s) => acc + (s.items || []).length, 0);
+          metaText = `Interactive Checklist · ${totalItems} items`;
+        } else if (kind === "html") metaText = "Interactive HTML Study Tool";
 
         card.innerHTML = `
           <div class="tt-card-head">
-            <span class="tt-card-title">${escapeHtml(m.timetable.title || "Daily 2:2:3 Timetable")}</span>
+            <span class="tt-card-title">${escapeHtml(art.title || "Study Artifact")}</span>
             <div class="tt-card-actions">
-              ${savedRecord ? `<button type="button" class="tt-preview-btn">Open Preview</button>` : ""}
-              <button type="button" class="tt-pdf-btn">Download A4 PDF</button>
+              ${savedRecord ? `<button type="button" class="tt-preview-btn">Open Interactive Preview</button>` : ""}
+              ${kind === "timetable" ? `<button type="button" class="tt-pdf-btn">Download A4 PDF</button>` : ""}
             </div>
           </div>
           <div class="tt-card-meta">
-            <span>${escapeHtml(m.timetable.dayMode || m.timetable.dayType || "")} · ${m.timetable.slots.length} blocks</span>
+            <span>${escapeHtml(metaText)}</span>
             ${savedRecord ? `<span class="tt-saved-tag">Saved in My Library</span>` : ""}
           </div>
         `;
-        card.querySelector(".tt-pdf-btn").addEventListener("click", () => generateTimetablePdf(m.timetable));
+        const pdfBtn = card.querySelector(".tt-pdf-btn");
+        if (pdfBtn) pdfBtn.addEventListener("click", () => generateTimetablePdf(art));
         const previewBtn = card.querySelector(".tt-preview-btn");
         if (previewBtn && savedRecord) {
           previewBtn.addEventListener("click", () => {
@@ -599,7 +615,75 @@ async function saveGeneratedTimetableToLibrary(tt, rawJson) {
   return record.id;
 }
 
-async function callGeminiMentor(userPrompt) {
+
+function formatAttachedArtifactsForAI(ids = []) {
+  if (!Array.isArray(ids) || ids.length === 0) return "";
+  const blocks = [];
+  for (const id of ids) {
+    const item = state.library.find(x => x.id === id);
+    if (!item) continue;
+    const kind = item.kind || "timetable";
+    const us = item.userState || {};
+    let payload = {};
+    if (kind === "checklist") {
+      const checked = us.checked || {};
+      payload = {
+        id: item.id,
+        kind,
+        title: item.title,
+        subject: item.subject,
+        sections: (item.sections || []).map(sec => ({
+          heading: sec.heading,
+          items: (sec.items || []).map(it => ({
+            id: it.id,
+            text: it.text,
+            tag: it.tag,
+            target: it.target,
+            checked: Boolean(checked[it.id])
+          }))
+        }))
+      };
+    } else if (kind === "quiz") {
+      const answers = us.answers || {};
+      payload = {
+        id: item.id,
+        kind,
+        title: item.title,
+        subject: item.subject,
+        submitted: Boolean(us.submitted),
+        questions: (item.questions || []).map(q => ({
+          id: q.id,
+          question: q.question,
+          options: q.options,
+          correctIndex: q.correctIndex,
+          userSelectedIndex: answers[q.id] !== undefined ? answers[q.id] : null
+        }))
+      };
+    } else if (kind === "html") {
+      payload = {
+        id: item.id,
+        kind,
+        title: item.title,
+        savedUserState: us
+      };
+    } else {
+      payload = {
+        id: item.id,
+        kind: "timetable",
+        title: item.title,
+        dayType: item.dayType || item.dayMode,
+        dateLabel: item.dateLabel,
+        coachNote: item.coachNote,
+        slots: item.slots
+      };
+    }
+    blocks.push(JSON.stringify(payload, null, 2));
+  }
+  if (blocks.length === 0) return "";
+  return "\n\nATTACHED LIBRARY ITEMS (LIVE STATE & JSON FROM USER):\n" + blocks.join("\n---\n");
+}
+
+async function callGeminiMentor(userPrompt, attachedIds = []) {
   if (!navigator.onLine) {
     throw new Error("You are currently offline. Reconnect to the internet to query the AI Mentor.");
   }
@@ -657,7 +741,35 @@ TIMETABLE GENERATION RULES:
 - For "dayType", use one of: "Free Day", "Exam Day", or "Doubt Class Day".
 - Keep slot descriptions concise so the entire table fits cleanly on a single A4 landscape page.
 
-${liveTrackerText}
+INTERACTIVE ARTIFACT GENERATION (SAVED TO MY LIBRARY & BUILT-IN PREVIEW):
+Besides timetables, you can generate interactive study artifacts that open in the app's Built-in Preview:
+1. **Practice Test / Quiz** (when asked for a test, quiz, or MCQ drill): output a fenced \`\`\`json block:
+{
+  "kind": "quiz",
+  "title": "Current Electricity — 5Q High-Yield Drill",
+  "subject": "Physics",
+  "topic": "Potentiometer & Galvanometer",
+  "durationMinutes": 15,
+  "coachNote": "Solve without notes. Target 100% accuracy.",
+  "questions": [
+    { "id": "q1", "question": "Question text with $LaTeX$", "options": ["Option A", "Option B", "Option C", "Option D"], "correctIndex": 0, "explanation": "Detailed step-by-step reason with $LaTeX$" }
+  ]
+}
+2. **Interactive Checklist** (when asked for a topic checklist, revision sheet, or formula drill list): output a fenced \`\`\`json block:
+{
+  "kind": "checklist",
+  "title": "Ray Optics Mastery Checklist",
+  "subject": "Physics",
+  "coachNote": "Tick only after solving 2022-2025 PYQs.",
+  "sections": [
+    { "heading": "Core Concepts", "items": [{ "id": "i1", "text": "Snell's Law & TIR", "tag": "High Wt", "target": "15 PYQs" }] }
+  ]
+}
+3. **Custom Interactive HTML Tool** (when asked for a custom interactive app, simulator, flashcard deck, calculator, or anything beyond a quiz/checklist): output a self-contained dark-themed (\`#0B1020\` bg, \`#F1F5F9\` text, \`#8B5CF6\` accent) \`\`\`html block with inline CSS/JS.
+   - IMPORTANT FOR HTML STATE PERSISTENCE: The app automatically saves all \`<input>\`, \`<textarea>\`, and \`<select>\` values in the HTML page, AND provides \`window.__JEE_STATE__\` (initial saved object) + \`window.jeeMentorSaveState(obj)\` so user progress persists across reloads without regenerating a new HTML page!
+   - When the user attaches an existing Library item (via +), inspect its attached JSON & live userState directly rather than recreating it unnecessarily.
+
+${liveTrackerText}${formatAttachedArtifactsForAI(attachedIds)}
 
 Coaching Test Calendar:
 ${BATCH_A_PLANNER}`;
@@ -742,7 +854,18 @@ async function handleSendPrompt(promptText) {
   if (!text || isSending) return;
   isSending = true;
 
-  state.messages.push({ role: "user", text });
+  const attachedIds = [...state.attachedArtifactIds];
+  const attachedNames = attachedIds
+    .map(id => state.library.find(x => x.id === id)?.title)
+    .filter(Boolean);
+  const displayUserText = attachedNames.length > 0
+    ? `${text}\n[Attached from My Library: ${attachedNames.join(", ")}]`
+    : text;
+
+  state.attachedArtifactIds = [];
+  renderAttachedChips();
+
+  state.messages.push({ role: "user", text: displayUserText });
   state.messagesUpdatedAt = Date.now();
   renderChat();
 
@@ -756,18 +879,19 @@ async function handleSendPrompt(promptText) {
   if (sendBtn) sendBtn.disabled = true;
 
   try {
-    const rawReply = await callGeminiMentor(text);
-    const { cleanText, timetable, rawJson } = extractTimetableJson(rawReply);
+    const rawReply = await callGeminiMentor(displayUserText, attachedIds);
+    const { cleanText, artifact, rawJson } = extractArtifactFromReply(rawReply);
 
     let savedTimetableId = null;
-    if (timetable) {
-      savedTimetableId = await saveGeneratedTimetableToLibrary(timetable, rawJson);
+    if (artifact) {
+      savedTimetableId = await saveGeneratedTimetableToLibrary(artifact, rawJson);
     }
 
     state.messages.push({
       role: "assistant",
       text: cleanText || rawReply,
-      timetable,
+      artifact,
+      timetable: artifact && artifact.kind === "timetable" ? artifact : null,
       savedTimetableId
     });
     state.messagesUpdatedAt = Date.now();
@@ -996,8 +1120,31 @@ function renderLibrary() {
 
   emptyEl.classList.add("hidden");
   grid.innerHTML = filtered.map(item => {
-    const dayMode = item.dayMode || normalizeDayMode(item.dayType);
-    const badgeCls = getDayBadgeClass(dayMode);
+    const kind = item.kind || "timetable";
+    let badgeText = "";
+    let badgeCls = "";
+    let countMeta = "";
+
+    if (kind === "quiz") {
+      badgeText = "Practice Test";
+      badgeCls = "quiz";
+      countMeta = `${(item.questions || []).length} questions`;
+    } else if (kind === "checklist") {
+      badgeText = "Checklist";
+      badgeCls = "checklist";
+      const totalItems = (item.sections || []).reduce((acc, s) => acc + (s.items || []).length, 0);
+      countMeta = `${totalItems} items`;
+    } else if (kind === "html") {
+      badgeText = "Interactive HTML";
+      badgeCls = "html";
+      countMeta = "Custom Tool";
+    } else {
+      const dayMode = item.dayMode || normalizeDayMode(item.dayType);
+      badgeText = dayMode;
+      badgeCls = getDayBadgeClass(dayMode);
+      countMeta = `${(item.slots || []).length} blocks`;
+    }
+
     const createdStr = item.createdAt
       ? new Date(item.createdAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
       : item.dateLabel;
@@ -1006,13 +1153,13 @@ function renderLibrary() {
       <article class="lib-card" data-lib-id="${escapeHtml(item.id)}">
         <div class="lib-card-top">
           <h3 class="lib-card-title">${escapeHtml(item.title)}</h3>
-          <span class="day-badge ${badgeCls}">${escapeHtml(dayMode)}</span>
+          <span class="day-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
         </div>
-        <div class="lib-card-meta">${escapeHtml(item.dateLabel || "")} · Created ${escapeHtml(createdStr)} · ${(item.slots || []).length} blocks</div>
+        <div class="lib-card-meta">${escapeHtml(item.dateLabel || "")} · Created ${escapeHtml(createdStr)} · ${escapeHtml(countMeta)}</div>
         <div class="lib-card-note">${escapeHtml(item.coachNote || "")}</div>
         <div class="lib-card-actions">
-          <button type="button" class="t-btn active lib-preview-btn">Preview</button>
-          <button type="button" class="t-btn lib-pdf-btn">Download PDF</button>
+          <button type="button" class="t-btn active lib-preview-btn">Open Preview</button>
+          ${kind === "timetable" ? `<button type="button" class="t-btn lib-pdf-btn">Download PDF</button>` : ""}
           <button type="button" class="t-btn danger-outline lib-del-btn" style="margin-left:auto;">Delete</button>
         </div>
       </article>
@@ -1025,7 +1172,8 @@ function renderLibrary() {
     if (!item) return;
 
     card.querySelector(".lib-preview-btn").addEventListener("click", () => openTimetablePreview(id));
-    card.querySelector(".lib-pdf-btn").addEventListener("click", () => generateTimetablePdf(item));
+    const pdfBtn = card.querySelector(".lib-pdf-btn");
+    if (pdfBtn) pdfBtn.addEventListener("click", () => generateTimetablePdf(item));
     card.querySelector(".lib-del-btn").addEventListener("click", () => deleteTimetableFromLibrary(id));
   });
 }
@@ -1039,12 +1187,29 @@ function renderTimetablePreviewCard(item) {
   const container = document.getElementById("timetablePreviewCard");
   if (!container) return;
 
-  const dayMode = item.dayMode || normalizeDayMode(item.dayType);
-  const badgeCls = getDayBadgeClass(dayMode);
+  const kind = item.kind || "timetable";
+  const pdfBtn = document.getElementById("previewDownloadPdfBtn");
+  if (pdfBtn) pdfBtn.classList.toggle("hidden", kind !== "timetable");
+
   const createdStr = item.createdAt
     ? new Date(item.createdAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
     : "";
 
+  if (kind === "quiz") {
+    renderQuizPreview(container, item, createdStr);
+    return;
+  }
+  if (kind === "checklist") {
+    renderChecklistPreview(container, item, createdStr);
+    return;
+  }
+  if (kind === "html") {
+    renderHtmlPreview(container, item, createdStr);
+    return;
+  }
+
+  const dayMode = item.dayMode || normalizeDayMode(item.dayType);
+  const badgeCls = getDayBadgeClass(dayMode);
   const rowsHtml = (item.slots || []).map(slot => `
     <tr>
       <td class="mono" style="font-weight:600;white-space:nowrap;">${escapeHtml(slot.time)}</td>
@@ -1085,6 +1250,279 @@ function renderTimetablePreviewCard(item) {
       </tbody>
     </table>
   `;
+}
+
+function renderQuizPreview(container, item, createdStr) {
+  item.userState = item.userState || {};
+  const answers = item.userState.answers || {};
+  const submitted = Boolean(item.userState.submitted);
+  const questions = item.questions || [];
+  const letters = ["A", "B", "C", "D", "E"];
+
+  let correctCount = 0;
+  if (submitted) {
+    questions.forEach(q => {
+      if (answers[q.id] === q.correctIndex) correctCount++;
+    });
+  }
+
+  const qHtml = questions.map((q, idx) => {
+    const chosen = answers[q.id];
+    const optsHtml = (q.options || []).map((opt, oIdx) => {
+      let cls = "quiz-opt-btn";
+      if (submitted) {
+        if (oIdx === q.correctIndex) cls += " correct";
+        else if (chosen === oIdx) cls += " wrong";
+      } else if (chosen === oIdx) {
+        cls += " selected";
+      }
+      return `
+        <button type="button" class="${cls}" data-qid="${escapeHtml(q.id)}" data-oidx="${oIdx}" ${submitted ? "disabled" : ""}>
+          <span class="quiz-opt-letter">${letters[oIdx] || oIdx + 1}.</span>
+          <span>${renderMarkdown(opt)}</span>
+        </button>
+      `;
+    }).join("");
+
+    const expHtml = submitted
+      ? `<div class="quiz-explanation"><strong>Reason / Solution:</strong> ${renderMarkdown(q.explanation)}</div>`
+      : "";
+
+    return `
+      <div class="quiz-q-card">
+        <div class="quiz-q-header">
+          <span>Question ${idx + 1} of ${questions.length}</span>
+          ${q.topic ? `<span>${escapeHtml(q.topic)}</span>` : ""}
+        </div>
+        <div class="quiz-q-text">${renderMarkdown(q.question)}</div>
+        <div class="quiz-options">${optsHtml}</div>
+        ${expHtml}
+      </div>
+    `;
+  }).join("");
+
+  container.innerHTML = `
+    <div class="preview-head">
+      <div>
+        <h2>${escapeHtml(item.title)}</h2>
+        <div class="preview-meta-row">
+          <span>Subject: ${escapeHtml(item.subject || "Mixed")}</span>
+          <span>Duration: ${item.durationMinutes || 15} min</span>
+          ${createdStr ? `<span>Saved: ${escapeHtml(createdStr)}</span>` : ""}
+        </div>
+      </div>
+      <span class="day-badge quiz">Practice Test</span>
+    </div>
+
+    ${item.coachNote ? `<div class="coach-callout"><strong>Coach Rule:</strong> ${escapeHtml(item.coachNote)}</div>` : ""}
+
+    <div class="quiz-score-banner">
+      <div>
+        ${submitted
+          ? `<strong>Score: ${correctCount} / ${questions.length}</strong> (${Math.round((correctCount / Math.max(1, questions.length)) * 100)}% accuracy)`
+          : `<strong>${Object.keys(answers).length} / ${questions.length}</strong> answered`}
+      </div>
+      <div class="tool-cluster">
+        ${!submitted
+          ? `<button type="button" class="t-btn active" id="submitQuizBtn">Submit &amp; Check Answers</button>`
+          : `<button type="button" class="t-btn" id="resetQuizBtn">Retake Test</button>`}
+      </div>
+    </div>
+
+    <div class="quiz-runner">${qHtml}</div>
+  `;
+
+  container.querySelectorAll(".quiz-opt-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      if (item.userState.submitted) return;
+      const qid = btn.dataset.qid;
+      const oidx = Number(btn.dataset.oidx);
+      item.userState.answers = { ...(item.userState.answers || {}), [qid]: oidx };
+      renderQuizPreview(container, item, createdStr);
+      saveLocalState();
+      await syncTimetableToCloud(item);
+    });
+  });
+
+  container.querySelector("#submitQuizBtn")?.addEventListener("click", async () => {
+    item.userState.submitted = true;
+    renderQuizPreview(container, item, createdStr);
+    saveLocalState();
+    await syncTimetableToCloud(item);
+  });
+
+  container.querySelector("#resetQuizBtn")?.addEventListener("click", async () => {
+    item.userState = { answers: {}, submitted: false };
+    renderQuizPreview(container, item, createdStr);
+    saveLocalState();
+    await syncTimetableToCloud(item);
+  });
+}
+
+function renderChecklistPreview(container, item, createdStr) {
+  item.userState = item.userState || {};
+  const checked = item.userState.checked || {};
+  const sections = item.sections || [];
+  let total = 0;
+  let done = 0;
+  sections.forEach(sec => {
+    (sec.items || []).forEach(it => {
+      total++;
+      if (checked[it.id]) done++;
+    });
+  });
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  const secHtml = sections.map(sec => `
+    <div class="chk-section">
+      <h3>${escapeHtml(sec.heading)}</h3>
+      ${(sec.items || []).map(it => {
+        const isDone = Boolean(checked[it.id]);
+        return `
+          <label class="chk-item-row ${isDone ? "done" : ""}">
+            <input type="checkbox" class="form-check chk-artifact-box" data-item-id="${escapeHtml(it.id)}" ${isDone ? "checked" : ""} />
+            <div class="chk-item-body">
+              <div class="chk-item-text">${renderMarkdown(it.text)}</div>
+              ${(it.tag || it.target) ? `<div class="chk-item-meta">${escapeHtml([it.tag, it.target].filter(Boolean).join(" · "))}</div>` : ""}
+            </div>
+          </label>
+        `;
+      }).join("")}
+    </div>
+  `).join("");
+
+  container.innerHTML = `
+    <div class="preview-head">
+      <div>
+        <h2>${escapeHtml(item.title)}</h2>
+        <div class="preview-meta-row">
+          <span>Subject: ${escapeHtml(item.subject || "General")}</span>
+          ${createdStr ? `<span>Saved: ${escapeHtml(createdStr)}</span>` : ""}
+        </div>
+      </div>
+      <span class="day-badge checklist">Checklist</span>
+    </div>
+
+    ${item.coachNote ? `<div class="coach-callout"><strong>Coach Rule:</strong> ${escapeHtml(item.coachNote)}</div>` : ""}
+
+    <div class="chk-progress-wrap" style="margin-bottom:16px;">
+      <div class="chk-progress-meta">
+        <span>Completion: ${done} / ${total} items (${pct}%)</span>
+        <button type="button" class="t-btn" id="resetChecklistBtn">Reset Checks</button>
+      </div>
+      <div class="progress-track"><div class="progress-fill success" style="width:${pct}%"></div></div>
+    </div>
+
+    <div class="checklist-runner">${secHtml}</div>
+  `;
+
+  container.querySelectorAll(".chk-artifact-box").forEach(box => {
+    box.addEventListener("change", async () => {
+      const id = box.dataset.itemId;
+      item.userState.checked = { ...(item.userState.checked || {}), [id]: box.checked };
+      renderChecklistPreview(container, item, createdStr);
+      saveLocalState();
+      await syncTimetableToCloud(item);
+    });
+  });
+
+  container.querySelector("#resetChecklistBtn")?.addEventListener("click", async () => {
+    item.userState.checked = {};
+    renderChecklistPreview(container, item, createdStr);
+    saveLocalState();
+    await syncTimetableToCloud(item);
+  });
+}
+
+function buildHtmlWithStateBridge(rawHtml, item) {
+  const savedJson = JSON.stringify(item.userState || {}).replace(/</g, "\u003c");
+  const artIdJson = JSON.stringify(item.id);
+  const bridgeScript = `
+<script>
+(function(){
+  const ART_ID = ${artIdJson};
+  let __state = ${savedJson};
+  if (!__state || typeof __state !== "object") __state = {};
+  window.__JEE_STATE__ = __state;
+  window.jeeMentorGetState = function(){ return __state; };
+  function postState() {
+    try { window.parent.postMessage({ type: "jee-html-state", artifactId: ART_ID, state: __state }, "*"); } catch(_) {}
+  }
+  window.jeeMentorSaveState = function(nextState) {
+    if (nextState && typeof nextState === "object") {
+      __state = nextState;
+      window.__JEE_STATE__ = __state;
+      postState();
+    }
+  };
+  function fieldKey(el, idx) {
+    return el.id || el.name || ("__auto_field_" + idx);
+  }
+  function syncFieldsFromState() {
+    const fields = document.querySelectorAll("input, textarea, select");
+    const savedFields = (__state && __state.__fields) || {};
+    fields.forEach((el, idx) => {
+      const k = fieldKey(el, idx);
+      if (!(k in savedFields)) return;
+      if (el.type === "checkbox" || el.type === "radio") {
+        el.checked = Boolean(savedFields[k]);
+      } else {
+        el.value = savedFields[k];
+      }
+    });
+  }
+  function captureFieldsToState() {
+    const fields = document.querySelectorAll("input, textarea, select");
+    const nextFields = Object.assign({}, (__state && __state.__fields) || {});
+    fields.forEach((el, idx) => {
+      const k = fieldKey(el, idx);
+      if (el.type === "checkbox" || el.type === "radio") {
+        nextFields[k] = Boolean(el.checked);
+      } else {
+        nextFields[k] = el.value;
+      }
+    });
+    __state = Object.assign({}, __state, { __fields: nextFields });
+    window.__JEE_STATE__ = __state;
+    postState();
+  }
+  document.addEventListener("DOMContentLoaded", function() {
+    syncFieldsFromState();
+    document.addEventListener("input", captureFieldsToState, true);
+    document.addEventListener("change", captureFieldsToState, true);
+  });
+})();
+</script>`;
+
+  const html = String(rawHtml || "<p style='color:#F1F5F9;font-family:sans-serif;padding:20px;'>Empty HTML content.</p>");
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head[^>]*>/i, (m) => m + bridgeScript);
+  }
+  return bridgeScript + html;
+}
+
+function renderHtmlPreview(container, item, createdStr) {
+  container.innerHTML = `
+    <div class="preview-head">
+      <div>
+        <h2>${escapeHtml(item.title)}</h2>
+        <div class="preview-meta-row">
+          <span>Date: ${escapeHtml(item.dateLabel || "")}</span>
+          ${createdStr ? `<span>Saved: ${escapeHtml(createdStr)}</span>` : ""}
+          <span style="color:var(--success);">Auto-saves interactive inputs</span>
+        </div>
+      </div>
+      <span class="day-badge html">Interactive HTML</span>
+    </div>
+    ${item.coachNote ? `<div class="coach-callout"><strong>Note:</strong> ${escapeHtml(item.coachNote)}</div>` : ""}
+    <iframe class="html-preview-frame" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
+  `;
+  const frame = container.querySelector(".html-preview-frame");
+  if (frame) {
+    activeHtmlFrame = frame;
+    activeHtmlItemId = item.id;
+    frame.srcdoc = buildHtmlWithStateBridge(item.html, item);
+  }
 }
 
 async function deleteTimetableFromLibrary(id) {
@@ -1258,6 +1696,94 @@ function switchTab(tabName) {
   }
 }
 
+
+function renderAttachedChips() {
+  const bar = document.getElementById("attachedArtifactsBar");
+  if (!bar) return;
+  if (!state.attachedArtifactIds.length) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = state.attachedArtifactIds.map(id => {
+    const item = state.library.find(x => x.id === id);
+    if (!item) return "";
+    return `
+      <span class="attached-chip">
+        <span>◫ ${escapeHtml(item.title)}</span>
+        <button type="button" class="attached-chip-remove" data-remove-attach="${escapeHtml(id)}" aria-label="Remove attachment">×</button>
+      </span>
+    `;
+  }).join("");
+
+  bar.querySelectorAll("[data-remove-attach]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const remId = btn.dataset.removeAttach;
+      state.attachedArtifactIds = state.attachedArtifactIds.filter(x => x !== remId);
+      renderAttachedChips();
+    });
+  });
+}
+
+function renderAttachList() {
+  const listEl = document.getElementById("attachListContainer");
+  if (!listEl) return;
+  const items = filterAndSearchTimetables(state.library, {
+    query: state.attachSearch,
+    dayType: state.attachFilter
+  });
+
+  if (items.length === 0) {
+    listEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--text-secondary);font-size:0.84rem;">No matching items in My Library yet.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = items.map(item => {
+    const isSel = state.attachedArtifactIds.includes(item.id);
+    const kind = item.kind || "timetable";
+    const label = kind === "quiz" ? "Practice Test" : kind === "checklist" ? "Checklist" : kind === "html" ? "Interactive HTML" : (item.dayMode || "Timetable");
+    return `
+      <button type="button" class="attach-item ${isSel ? "selected" : ""}" data-attach-id="${escapeHtml(item.id)}">
+        <div class="attach-item-info">
+          <span class="attach-item-title">${escapeHtml(item.title)}</span>
+          <span class="attach-item-meta">${escapeHtml(label)} · ${escapeHtml(item.dateLabel || "")}</span>
+        </div>
+        <span class="day-badge ${kind === "timetable" ? getDayBadgeClass(item.dayMode) : kind}">${isSel ? "Attached ✓" : "Attach"}</span>
+      </button>
+    `;
+  }).join("");
+
+  listEl.querySelectorAll("[data-attach-id]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.attachId;
+      if (state.attachedArtifactIds.includes(id)) {
+        state.attachedArtifactIds = state.attachedArtifactIds.filter(x => x !== id);
+      } else {
+        state.attachedArtifactIds.push(id);
+      }
+      renderAttachedChips();
+      renderAttachList();
+    });
+  });
+}
+
+window.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "jee-html-state") return;
+  if (!activeHtmlFrame || event.source !== activeHtmlFrame.contentWindow) return;
+  if (!data.artifactId || data.artifactId !== activeHtmlItemId) return;
+
+  const item = state.library.find(x => x.id === data.artifactId);
+  if (!item) return;
+  item.userState = data.state && typeof data.state === "object" ? data.state : {};
+  saveLocalState();
+  clearTimeout(htmlStateSyncTimer);
+  htmlStateSyncTimer = setTimeout(() => {
+    syncTimetableToCloud(item);
+  }, 500);
+});
+
 function bindEvents() {
   document.getElementById("navCoachBtn")?.addEventListener("click", () => switchTab("coach"));
   document.getElementById("navTrackerBtn")?.addEventListener("click", () => switchTab("tracker"));
@@ -1428,6 +1954,29 @@ function bindEvents() {
     } catch (err) {
       showAuthFeedback(err.message, true);
     }
+  });
+
+  // Library Attachment (+) Modal
+  const attachModal = document.getElementById("attachModal");
+  document.getElementById("attachLibBtn")?.addEventListener("click", () => {
+    renderAttachList();
+    attachModal?.classList.remove("hidden");
+  });
+  document.getElementById("closeAttachBtn")?.addEventListener("click", () => attachModal?.classList.add("hidden"));
+  attachModal?.addEventListener("click", (e) => {
+    if (e.target === attachModal) attachModal.classList.add("hidden");
+  });
+  document.getElementById("attachSearchInput")?.addEventListener("input", (e) => {
+    state.attachSearch = e.target.value;
+    renderAttachList();
+  });
+  document.querySelectorAll("[data-attach-filter]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-attach-filter]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.attachFilter = btn.dataset.attachFilter;
+      renderAttachList();
+    });
   });
 
   // Connectivity listeners

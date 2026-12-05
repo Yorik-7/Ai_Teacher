@@ -95,8 +95,11 @@
 
         <div id="chatMessages" class="chat-messages"></div>
 
+        <div id="attachedArtifactsBar" class="attached-bar hidden"></div>
+
         <form id="chatForm" class="chat-composer">
-          <textarea id="chatInput" class="chat-input" rows="1" placeholder="State your day mode, report your actual study output, or request a 2:2:3 timetable..."></textarea>
+          <button type="button" id="attachLibBtn" class="attach-btn" title="Attach checklist, test, HTML tool, or timetable from My Library" aria-label="Attach from My Library">+</button>
+          <textarea id="chatInput" class="chat-input" rows="1" placeholder="State your day mode, attach a Library item (+), or ask for a test/checklist..."></textarea>
           <button type="submit" id="sendBtn" class="send-btn">Send</button>
         </form>
       </main>
@@ -156,7 +159,7 @@
           <div class="library-header">
             <div>
               <h1 class="page-title">My Library</h1>
-              <p class="page-subtitle">Personal inventory of generated 2:2:3 timetables synced to your account.</p>
+              <p class="page-subtitle">Personal inventory of generated timetables, practice tests, checklists, and interactive study tools.</p>
             </div>
             <div class="library-count-pill" id="libraryTotalPill">0 Saved Timetables</div>
           </div>
@@ -168,6 +171,9 @@
               <button type="button" class="t-btn" data-day-filter="Free Day">Free Day</button>
               <button type="button" class="t-btn" data-day-filter="Exam Day">Exam Day</button>
               <button type="button" class="t-btn" data-day-filter="Doubt Class Day">Doubt Class Day</button>
+              <button type="button" class="t-btn" data-day-filter="Quizzes">Tests / Quizzes</button>
+              <button type="button" class="t-btn" data-day-filter="Checklists">Checklists</button>
+              <button type="button" class="t-btn" data-day-filter="Interactive HTML">Interactive HTML</button>
             </div>
           </div>
 
@@ -199,6 +205,29 @@
           <div id="timetablePreviewCard" class="preview-card"></div>
         </div>
       </section>
+    </div>
+  </div>
+
+  
+  <!-- Library Attachment Picker Modal -->
+  <div id="attachModal" class="modal-backdrop hidden">
+    <div class="modal-card attach-modal-card">
+      <div class="modal-header">
+        <h3>Attach from My Library</h3>
+        <button type="button" class="icon-close-btn" id="closeAttachBtn" aria-label="Close">✕</button>
+      </div>
+      <p class="modal-desc">Select a saved checklist, practice test, interactive HTML tool, or timetable to send its live state &amp; JSON to the AI Mentor.</p>
+      <div class="attach-controls">
+        <input type="search" id="attachSearchInput" class="toolbar-input" placeholder="Search saved items..." style="width:100%;margin-bottom:8px;" />
+        <div class="filter-pills" id="attachFilterPills" style="margin-bottom:10px;">
+          <button type="button" class="t-btn active" data-attach-filter="All">All</button>
+          <button type="button" class="t-btn" data-attach-filter="Checklists">Checklists</button>
+          <button type="button" class="t-btn" data-attach-filter="Quizzes">Tests</button>
+          <button type="button" class="t-btn" data-attach-filter="Interactive HTML">HTML</button>
+          <button type="button" class="t-btn" data-attach-filter="Free Day">Timetables</button>
+        </div>
+      </div>
+      <div id="attachListContainer" class="attach-list"></div>
     </div>
   </div>
 
