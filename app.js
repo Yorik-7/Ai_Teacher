@@ -616,15 +616,35 @@ ${liveTrackerText}
 Coaching Test Calendar:
 ${BATCH_A_PLANNER}`;
 
-  const recentMessages = state.messages.slice(-11);
-  const contents = recentMessages.map(m => ({
+  const rawTurns = state.messages.slice(-11).map(m => ({
     role: m.role === "assistant" ? "model" : "user",
-    parts: [{ text: m.text }]
-  }));
-  const lastMsg = recentMessages[recentMessages.length - 1];
-  if (!lastMsg || lastMsg.role !== "user" || lastMsg.text !== userPrompt) {
-    contents.push({ role: "user", parts: [{ text: userPrompt }] });
+    text: String(m.text || "").trim()
+  })).filter(t => t.text.length > 0);
+
+  const lastTurn = rawTurns[rawTurns.length - 1];
+  if (!lastTurn || lastTurn.role !== "user" || lastTurn.text !== userPrompt) {
+    rawTurns.push({ role: "user", text: userPrompt });
   }
+
+  const normalizedTurns = [];
+  for (const t of rawTurns) {
+    const prev = normalizedTurns[normalizedTurns.length - 1];
+    if (prev && prev.role === t.role) {
+      if (prev.text !== t.text) {
+        prev.text = `${prev.text}\n\n${t.text}`;
+      }
+    } else {
+      normalizedTurns.push({ role: t.role, text: t.text });
+    }
+  }
+  while (normalizedTurns.length > 0 && normalizedTurns[0].role !== "user") {
+    normalizedTurns.shift();
+  }
+
+  const contents = normalizedTurns.map(t => ({
+    role: t.role,
+    parts: [{ text: t.text }]
+  }));
 
   const modelsToTry = [
     state.model,
