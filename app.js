@@ -401,7 +401,7 @@ function renderMarkdown(rawText) {
     return `@@MATHINLINE_${idx}@@`;
   };
   text = text.replace(/\\\((.+?)\\\)/g, (_, tex) => stashInlineMath(tex));
-  text = text.replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_, tex) => stashInlineMath(tex));
+  text = text.replace(/\$(?!\s)([^$\n]*?\S)\$/g, (_, tex) => stashInlineMath(tex));
 
   const lines = text.split("\n");
   const out = [];
