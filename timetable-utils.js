@@ -1,3 +1,24 @@
+function safeParseAiJson(rawStr) {
+  const s = String(rawStr || "").trim();
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch (_) {}
+
+  // Repair common LLM JSON issues: trailing commas + unescaped LaTeX backslashes
+  let repaired = s.replace(/,\s*([}\]])/g, "$1");
+  // Escape single backslashes that are not valid JSON escapes (e.g. \Omega, \cdot, \sqrt, \left, \alpha)
+  repaired = repaired.replace(/\\(?!["\\\/bfnrtu])/g, "\\\\");
+  // Also repair common LaTeX commands starting with f, t, r, b, n (e.g. \frac, \text, \times, \theta, \right, \beta, \nu)
+  repaired = repaired.replace(/\\(frac|text|times|theta|tau|right|rho|beta|bar|binom|nabla|nu|neq|notsubset)/g, "\\\\$1");
+
+  try {
+    return JSON.parse(repaired);
+  } catch (_) {
+    return null;
+  }
+}
+
 export function normalizeDayMode(rawDayType) {
   const s = String(rawDayType || "").toLowerCase();
   if (s.includes("exam")) return "Exam Day";
@@ -51,19 +72,33 @@ export function validateAndNormalizeQuiz(raw) {
   if (!Array.isArray(raw.questions) || raw.questions.length === 0) return null;
 
   const questions = raw.questions
-    .filter(q => q && typeof q === "object" && q.question)
+    .filter(q => q && typeof q === "object" && (q.question || q.q || q.prompt))
     .map((q, idx) => {
+      const qText = String(q.question || q.q || q.prompt).trim();
       const options = Array.isArray(q.options) ? q.options.map(o => String(o)) : [];
-      let correctIndex = Number.isInteger(q.correctIndex) ? q.correctIndex : Number(q.answerIndex ?? 0);
+      let correctIndex = 0;
+      const rawAns = q.correctIndex ?? q.answerIndex ?? q.correct ?? q.answer;
+      if (typeof rawAns === "number" && Number.isInteger(rawAns)) {
+        correctIndex = rawAns;
+      } else if (typeof rawAns === "string") {
+        const trimmed = rawAns.trim().toUpperCase();
+        const letterIdx = ["A", "B", "C", "D", "E"].indexOf(trimmed);
+        if (letterIdx !== -1) correctIndex = letterIdx;
+        else if (/^\d+$/.test(trimmed)) correctIndex = Number(trimmed);
+        else {
+          const matchIdx = options.findIndex(o => o.trim().toLowerCase() === rawAns.trim().toLowerCase());
+          if (matchIdx !== -1) correctIndex = matchIdx;
+        }
+      }
       if (Number.isNaN(correctIndex) || correctIndex < 0 || correctIndex >= options.length) {
         correctIndex = 0;
       }
       return {
         id: String(q.id || `q_${idx + 1}`),
-        question: String(q.question).trim(),
+        question: qText,
         options,
         correctIndex,
-        explanation: String(q.explanation || q.reason || "Review the core concept and formula.").trim(),
+        explanation: String(q.explanation || q.reason || q.solution || q.rationale || "Review the core concept and formula.").trim(),
         topic: String(q.topic || raw.topic || "").trim()
       };
     })
@@ -138,10 +173,11 @@ export function extractArtifactFromReply(text) {
   const rawText = String(text || "");
 
   // 1. Check for fenced JSON block (timetable, quiz, checklist, or html-in-json)
-  const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/i);
+  const jsonMatch = rawText.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
   if (jsonMatch) {
     try {
-      const parsed = JSON.parse(jsonMatch[1].trim());
+      const parsed = safeParseAiJson(jsonMatch[1].trim());
+      if (parsed) {
       const cleanText = rawText.replace(jsonMatch[0], "").trim();
 
       const tt = validateAndNormalizeTimetable(parsed);
@@ -168,13 +204,14 @@ export function extractArtifactFromReply(text) {
           rawJson: parsed
         };
       }
+      }
     } catch (_) {
       // Fall through to HTML check
     }
   }
 
   // 2. Check for fenced HTML block
-  const htmlMatch = rawText.match(/```html\s*([\s\S]*?)```/i);
+  const htmlMatch = rawText.match(/```(?:html)?\s*((?:<!doctype\s+html|<html|<div|<style|<section)[\s\S]*?)```/i) || rawText.match(/```html\s*([\s\S]*?)```/i);
   if (htmlMatch && htmlMatch[1].trim().length > 20) {
     const htmlCode = htmlMatch[1].trim();
     const titleMatch = htmlCode.match(/<title>([^<]+)<\/title>/i) || htmlCode.match(/<h1[^>]*>([^<]+)<\/h1>/i);

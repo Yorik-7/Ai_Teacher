@@ -1448,6 +1448,27 @@ function buildHtmlWithStateBridge(rawHtml, item) {
   function postState() {
     try { window.parent.postMessage({ type: "jee-html-state", artifactId: ART_ID, state: __state }, "*"); } catch(_) {}
   }
+  (function polyfillStorage(){
+    function makeStore(bucketKey) {
+      return {
+        getItem: function(k) {
+          var b = (__state && __state[bucketKey]) || {};
+          return Object.prototype.hasOwnProperty.call(b, k) ? String(b[k]) : null;
+        },
+        setItem: function(k, v) {
+          if (!__state[bucketKey]) __state[bucketKey] = {};
+          __state[bucketKey][String(k)] = String(v);
+          postState();
+        },
+        removeItem: function(k) {
+          if (__state[bucketKey]) { delete __state[bucketKey][String(k)]; postState(); }
+        },
+        clear: function() { __state[bucketKey] = {}; postState(); }
+      };
+    }
+    try { Object.defineProperty(window, "localStorage", { value: makeStore("__ls"), configurable: true }); } catch(_) {}
+    try { Object.defineProperty(window, "sessionStorage", { value: makeStore("__ss"), configurable: true }); } catch(_) {}
+  })();
   window.jeeMentorSaveState = function(nextState) {
     if (nextState && typeof nextState === "object") {
       __state = nextState;
@@ -1515,7 +1536,7 @@ function renderHtmlPreview(container, item, createdStr) {
       <span class="day-badge html">Interactive HTML</span>
     </div>
     ${item.coachNote ? `<div class="coach-callout"><strong>Note:</strong> ${escapeHtml(item.coachNote)}</div>` : ""}
-    <iframe class="html-preview-frame" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
+    <iframe class="html-preview-frame" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer"></iframe>
   `;
   const frame = container.querySelector(".html-preview-frame");
   if (frame) {
