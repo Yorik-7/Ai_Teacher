@@ -568,7 +568,7 @@ function bindEvents() {
   });
 
   window.addEventListener("resize", () => {
-    if (state.activeTab === "tracker") 
+    if (state.activeTab === "tracker") renderSyllabusSheet();
   });
 }
 
