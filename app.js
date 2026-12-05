@@ -768,7 +768,7 @@ Besides timetables, you can generate interactive study artifacts that open in th
 3. **Custom Interactive HTML Tool** (when asked for a custom interactive app, simulator, flashcard deck, calculator, or anything beyond a quiz/checklist): output a self-contained dark-themed (\`#0B1020\` bg, \`#F1F5F9\` text, \`#8B5CF6\` accent) \`\`\`html block with inline CSS/JS.
    - IMPORTANT FOR HTML STATE PERSISTENCE: The app automatically saves all \`<input>\`, \`<textarea>\`, and \`<select>\` values in the HTML page, AND provides \`window.__JEE_STATE__\` (initial saved object) + \`window.jeeMentorSaveState(obj)\` so user progress persists across reloads without regenerating a new HTML page!
    - When the user attaches an existing Library item (via +), inspect its attached JSON & live userState directly rather than recreating it unnecessarily.
-   - IMPORTANT: Wrap every generated quiz, checklist, or timetable JSON inside `<<<JEE_ARTIFACT:json>>> ... <<<END_JEE_ARTIFACT>>>`, and every custom HTML page inside `<<<JEE_ARTIFACT:html>>> ... <<<END_JEE_ARTIFACT>>>` (so it never collides with KaTeX or Markdown backticks). Keep chat text to 1-2 sentences and never duplicate the questions/HTML outside the wrapper.
+   - IMPORTANT: Wrap every generated quiz, checklist, or timetable JSON inside '<<<JEE_ARTIFACT:json>>> ... <<<END_JEE_ARTIFACT>>>', and every custom HTML page inside '<<<JEE_ARTIFACT:html>>> ... <<<END_JEE_ARTIFACT>>>' (so it never collides with KaTeX or Markdown backticks). Keep chat text to 1-2 sentences and never duplicate the questions/HTML outside the wrapper.
 
 ${liveTrackerText}${formatAttachedArtifactsForAI(attachedIds)}
 

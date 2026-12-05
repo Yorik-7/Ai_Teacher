@@ -294,6 +294,23 @@
     </div>
   </div>
 
+  <div id="fatalErrorBanner" style="display:none;position:fixed;bottom:12px;left:12px;right:12px;z-index:9999;background:#450a0a;color:#fecaca;border:1px solid #fb7185;border-radius:10px;padding:12px 14px;font-family:monospace;font-size:12px;white-space:pre-wrap;"></div>
+  <script>
+    (function(){
+      function showErr(msg){
+        var b = document.getElementById("fatalErrorBanner");
+        if (!b) return;
+        b.style.display = "block";
+        b.textContent = (b.textContent ? b.textContent + "\n" : "") + msg;
+      }
+      window.addEventListener("error", function(e){
+        showErr("JS Error: " + (e.message || e.type) + (e.filename ? " (" + e.filename + ":" + e.lineno + ")" : ""));
+      });
+      window.addEventListener("unhandledrejection", function(e){
+        showErr("Promise Error: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+      });
+    })();
+  </script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
