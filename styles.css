@@ -20,6 +20,7 @@
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; height: 100%;
+  overflow: hidden;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   background: var(--bg-app); color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
@@ -78,16 +79,20 @@ html, body {
 .hidden { display: none !important; }
 
 .chat-shell {
-  height: calc(100vh - 56px);
+  height: calc(100dvh - 56px);
+  max-height: calc(100dvh - 56px);
   max-width: 880px; margin: 0 auto;
   display: flex; flex-direction: column;
   padding: 0 16px;
+  overflow: hidden;
 }
 .chat-subbar {
+  flex-shrink: 0;
   display: flex; align-items: center; justify-content: space-between;
   flex-wrap: wrap; gap: 8px;
-  padding: 12px 0 8px;
+  padding: 10px 0 8px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-app);
   font-size: 0.78rem; color: var(--text-secondary);
 }
 .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -99,8 +104,12 @@ html, body {
 .quick-chip:hover { background: var(--bg-subtle); }
 
 .chat-messages {
-  flex: 1; overflow-y: auto;
-  padding: 18px 4px 24px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 4px 20px;
   display: flex; flex-direction: column; gap: 14px;
   scroll-behavior: smooth;
 }
@@ -168,8 +177,10 @@ html, body {
 .tt-pdf-btn:hover { opacity: 0.92; }
 
 .chat-composer {
-  padding: 12px 0 16px;
+  flex-shrink: 0;
+  padding: 10px 0 14px;
   background: var(--bg-app);
+  border-top: 1px solid var(--border);
   display: flex; gap: 8px; align-items: flex-end;
 }
 .chat-input {
@@ -190,6 +201,9 @@ html, body {
 .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .tracker-shell {
+  height: calc(100dvh - 56px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   max-width: 1140px; margin: 0 auto; padding: 16px;
 }
 .tracker-toolbar {
