@@ -55,27 +55,14 @@
         <button type="button" class="t-btn" data-page="1">Page 2: Chemistry</button>
         <button type="button" class="t-btn" data-page="2">Page 3: Maths</button>
       </div>
-
       <div class="tool-cluster">
-        <button type="button" class="t-btn active" data-tool="pen">Pen</button>
-        <button type="button" class="t-btn" data-tool="eraser">Eraser</button>
-        <button type="button" class="t-btn" data-tool="select">Select</button>
-        <button type="button" class="swatch active" data-color="#18181b" style="background:#18181b;" title="Black Ink"></button>
-        <button type="button" class="swatch" data-color="#2563eb" style="background:#2563eb;" title="Blue Ink"></button>
-        <button type="button" class="swatch" data-color="#dc2626" style="background:#dc2626;" title="Red Ink"></button>
-        <button type="button" class="swatch" data-color="#059669" style="background:#059669;" title="Green Ink"></button>
-      </div>
-
-      <div class="tool-cluster">
-        <button type="button" class="t-btn active" id="stylusLockBtn" title="Only S Pen / Stylus draws; finger scrolls page">Stylus Only: ON</button>
-        <button type="button" class="t-btn" id="undoStrokeBtn">Undo</button>
-        <button type="button" class="t-btn" id="clearPageBtn">Clear Page</button>
+        <span style="font-size:0.76rem;color:var(--text-secondary);">Form mode: tick boxes &amp; enter PYQ year / count</span>
+        <button type="button" class="t-btn" id="resetPageOverridesBtn">Reset Page Edits</button>
       </div>
     </div>
 
     <div class="page-stage" id="pageStage">
       <div id="syllabusSheet" class="syllabus-sheet"></div>
-      <canvas id="inkCanvas"></canvas>
     </div>
   </section>
 
